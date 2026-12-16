@@ -124,7 +124,22 @@ func (m *Manager) CodexAccountProtectionEnabled(providers []string) bool {
 	return cfg != nil && cfg.CodexAccountProtection && !m.HomeEnabled() && len(providers) == 1 && strings.EqualFold(providers[0], "codex")
 }
 
+type poolCooldownRejection struct {
+	cause    error
+	deadline time.Time
+}
+
+func (e *poolCooldownRejection) Error() string { return e.cause.Error() }
+func (e *poolCooldownRejection) Unwrap() error { return e.cause }
+
 func protectedCooldownError(ctx context.Context, err error, model string) error {
+	var rejected *poolCooldownRejection
+	if errors.As(err, &rejected) && rejected.deadline.After(time.Now()) {
+		cooldown := newModelCooldownError(model, "codex", time.Until(rejected.deadline))
+		cooldown.retryAt = rejected.deadline
+		cooldown.poolScoped = true
+		return cooldown
+	}
 	var hint *codexRetryAfterHintError
 	if !errors.As(err, &hint) || isRequestTerminatedError(err) || isRequestStopError(err) {
 		return err

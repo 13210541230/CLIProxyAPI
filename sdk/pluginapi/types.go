@@ -641,6 +641,8 @@ const (
 
 // SchedulerPickResponse returns a scheduler plugin routing decision.
 type SchedulerPickResponse struct {
+	// CooldownScope identifies the rejected policy targets for host-side diagnosis only.
+	CooldownScope []string `json:",omitempty"`
 	// Decision is the structured routing decision. Empty preserves legacy behavior
 	// for non-exclusive schedulers only.
 	Decision SchedulerDecision
@@ -672,32 +674,38 @@ type SchedulerPickResponse struct {
 // UnmarshalJSON supports both Go struct field names and snake_case field names.
 func (r *SchedulerPickResponse) UnmarshalJSON(data []byte) error {
 	type rawResponse struct {
-		Decision        *SchedulerDecision `json:"Decision"`
-		AltDecision     *SchedulerDecision `json:"decision"`
-		AuthID          *string            `json:"AuthID"`
-		AltAuthID       *string            `json:"auth_id"`
-		DelegateBuiltin *string            `json:"DelegateBuiltin"`
-		AltDelegate     *string            `json:"delegate_builtin"`
-		ErrorCode       *string            `json:"ErrorCode"`
-		AltErrorCode    *string            `json:"error_code"`
-		HTTPStatus      *int               `json:"HTTPStatus"`
-		AltHTTPStatus   *int               `json:"http_status"`
-		Retryable       *bool              `json:"Retryable"`
-		AltRetryable    *bool              `json:"retryable"`
-		Reason          *string            `json:"Reason"`
-		AltReason       *string            `json:"reason"`
-		Handled         *bool              `json:"Handled"`
-		AltHandled      *bool              `json:"handled"`
-		Reject          *bool              `json:"Reject"`
-		AltReject       *bool              `json:"reject"`
-		RejectReason    *string            `json:"RejectReason"`
-		AltRejectReason *string            `json:"reject_reason"`
-		RejectCode      *string            `json:"RejectCode"`
-		AltRejectCode   *string            `json:"reject_code"`
+		CooldownScope    []string
+		AltCooldownScope []string           `json:"cooldown_scope"`
+		Decision         *SchedulerDecision `json:"Decision"`
+		AltDecision      *SchedulerDecision `json:"decision"`
+		AuthID           *string            `json:"AuthID"`
+		AltAuthID        *string            `json:"auth_id"`
+		DelegateBuiltin  *string            `json:"DelegateBuiltin"`
+		AltDelegate      *string            `json:"delegate_builtin"`
+		ErrorCode        *string            `json:"ErrorCode"`
+		AltErrorCode     *string            `json:"error_code"`
+		HTTPStatus       *int               `json:"HTTPStatus"`
+		AltHTTPStatus    *int               `json:"http_status"`
+		Retryable        *bool              `json:"Retryable"`
+		AltRetryable     *bool              `json:"retryable"`
+		Reason           *string            `json:"Reason"`
+		AltReason        *string            `json:"reason"`
+		Handled          *bool              `json:"Handled"`
+		AltHandled       *bool              `json:"handled"`
+		Reject           *bool              `json:"Reject"`
+		AltReject        *bool              `json:"reject"`
+		RejectReason     *string            `json:"RejectReason"`
+		AltRejectReason  *string            `json:"reject_reason"`
+		RejectCode       *string            `json:"RejectCode"`
+		AltRejectCode    *string            `json:"reject_code"`
 	}
 	var raw rawResponse
 	if errUnmarshal := json.Unmarshal(data, &raw); errUnmarshal != nil {
 		return errUnmarshal
+	}
+	r.CooldownScope = raw.CooldownScope
+	if r.CooldownScope == nil {
+		r.CooldownScope = raw.AltCooldownScope
 	}
 	if raw.Decision != nil {
 		r.Decision = *raw.Decision

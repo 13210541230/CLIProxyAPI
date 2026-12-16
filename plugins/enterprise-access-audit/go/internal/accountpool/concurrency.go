@@ -251,13 +251,15 @@ func (e *Engine) PickPool(request schedulerPickRequest) (string, string) {
 	return e.pick(request, true, nil)
 }
 
-func (e *Engine) pickPool(request schedulerPickRequest, primary map[string]struct{}, borrow bool, poolID string, memberPools map[string][]string) (string, string) {
-	return e.pick(request, true, &poolSelection{
+func (e *Engine) pickPool(request schedulerPickRequest, primary map[string]struct{}, borrow bool, poolID string, memberPools map[string][]string) (string, string, []string) {
+	selection := &poolSelection{
 		primary:     primary,
 		borrow:      borrow,
 		poolID:      poolID,
 		memberPools: memberPools,
-	})
+	}
+	id, decline := e.pick(request, true, selection)
+	return id, decline, selection.cooldownScope
 }
 
 func (e *Engine) pick(request schedulerPickRequest, strict bool, selection *poolSelection) (string, string) {
@@ -353,6 +355,9 @@ func (e *Engine) pick(request schedulerPickRequest, strict bool, selection *pool
 				} else if strict {
 					// A temporarily ineligible bound account (for example, cooled
 					// for this model) still declines instead of hopping to a sibling.
+					if selection != nil {
+						selection.cooldownScope = []string{binding.AuthID}
+					}
 					e.mu.Unlock()
 					return "", "account_pool_unavailable"
 				}
@@ -368,6 +373,11 @@ func (e *Engine) pick(request schedulerPickRequest, strict bool, selection *pool
 		loads = e.poolLoadsLocked(loads, &permissions, now)
 		if len(loads) == 0 {
 			e.mu.Unlock()
+			if !permissions.borrow {
+				for id := range permissions.primary {
+					selection.cooldownScope = append(selection.cooldownScope, id)
+				}
+			}
 			return "", "account_pool_no_candidates"
 		}
 	}

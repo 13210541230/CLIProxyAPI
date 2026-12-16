@@ -31,6 +31,7 @@ type schedulerAuthCandidate struct {
 
 // schedulerPickResponse mirrors the host SchedulerPickResponse wire shape.
 type schedulerPickResponse struct {
+	CooldownScope   []string `json:",omitempty"`
 	Decision        string
 	AuthID          string
 	DelegateBuiltin string

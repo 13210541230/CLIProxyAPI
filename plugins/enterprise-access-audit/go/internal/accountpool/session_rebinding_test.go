@@ -403,6 +403,9 @@ func TestServicePickReportsBoundAuthMissingFromEligibleCandidates(t *testing.T) 
 		if got.Decision != "reject" || got.ErrorCode != "account_pool_unavailable" {
 			t.Fatalf("pick without the bound candidate = %+v, want fail-closed rejection", got)
 		}
+		if len(got.CooldownScope) != 1 || got.CooldownScope[0] != "auth-a" {
+			t.Fatalf("wrong bound cooldown scope: %v", got.CooldownScope)
+		}
 		if !strings.Contains(got.Reason, "not an eligible candidate") {
 			t.Fatalf("candidates = %+v, reason = %q, want honest candidate-eligibility diagnosis", candidates, got.Reason)
 		}

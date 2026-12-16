@@ -1095,6 +1095,12 @@ func (m *Manager) pickViaPluginScheduler(ctx context.Context, scheduler PluginSc
 		// The pick failed before any credential was chosen, so no executor will
 		// publish a usage record for this request; do it here to keep the
 		// scheduling-failure class visible in request monitoring.
+		var rejection *Error
+		if len(resp.CooldownScope) > 0 && errors.As(errPick, &rejection) && rejection.Code == "account_pool_unavailable" && m.CodexAccountProtectionEnabled(providers) {
+			if deadline := m.poolCooldownDeadline(ctx, resp.CooldownScope, model, opts); !deadline.IsZero() {
+				errPick = &poolCooldownRejection{cause: errPick, deadline: deadline}
+			}
+		}
 		publishSchedulerPickFailure(ctx, requestProvider, providers, model, opts, errPick)
 		return nil, true, errPick
 	}
@@ -1129,6 +1135,41 @@ func (m *Manager) pickViaPluginScheduler(ctx context.Context, scheduler PluginSc
 		keepSelectionID = true
 	}
 	return selected, handledBuiltin, errBuiltin
+}
+
+// Check only the accounts identified by this policy rejection. Missing state,
+// mismatched models and unrelated admission failures have no reliable deadline.
+func (m *Manager) poolCooldownDeadline(ctx context.Context, scope []string, model string, opts cliproxyexecutor.Options) time.Time {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	now := time.Now()
+	var earliest time.Time
+	pinned := pinnedAuthIDFromMetadata(opts.Metadata)
+	eligibility := authSelectionEligibilityForRequest(ctx, opts)
+	for _, id := range scope {
+		if pinned != "" && pinned != id {
+			return time.Time{}
+		}
+		a := m.auths[id]
+		if a == nil || !eligibility.allows(a) || a.AuthKind() != AuthKindOAuth || !strings.EqualFold(a.Provider, "codex") || !m.authSupportsRouteModel(registry.GetGlobalRegistry(), a, model) {
+			return time.Time{}
+		}
+		target := m.selectionModelForAuth(a, model)
+		blocked, reason, until := isAuthBlockedForModelForRequest(ctx, a, target, now, opts.Headers)
+		if !blocked || !until.After(now) {
+			return time.Time{}
+		}
+		if reason != blockReasonCooldown {
+			state := existingModelState(a, target)
+			if state == nil || state.LastError == nil || !state.NextRetryAfter.Equal(until) || !isCodexRetryHintApplicable(state.LastError) {
+				return time.Time{}
+			}
+		}
+		if earliest.IsZero() || until.Before(earliest) {
+			earliest = until
+		}
+	}
+	return earliest
 }
 
 func (m *Manager) authSupportsRouteModel(registryRef *registry.ModelRegistry, auth *Auth, routeModel string) bool {

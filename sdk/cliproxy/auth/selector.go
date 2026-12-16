@@ -82,11 +82,12 @@ const (
 )
 
 type modelCooldownError struct {
-	model    string
-	retryAt  time.Time
-	resetIn  time.Duration
-	provider string
-	cause    error
+	poolScoped bool
+	model      string
+	retryAt    time.Time
+	resetIn    time.Duration
+	provider   string
+	cause      error
 }
 
 // NewModelCooldownError creates an error representing model-level cooldown.
@@ -130,6 +131,9 @@ func (e *modelCooldownError) Error() string {
 		modelName = "requested model"
 	}
 	message := fmt.Sprintf("All credentials for model %s are cooling down", modelName)
+	if e.poolScoped {
+		message = fmt.Sprintf("The upstream account(s) assigned to this request are cooling down for model %s", modelName)
+	}
 	if e.provider != "" {
 		message = fmt.Sprintf("%s via provider %s", message, e.provider)
 	}

@@ -398,7 +398,7 @@ func (s *Service) pickOAuthLayer(request SchedulerPickRequest, candidates []sche
 	// Strict single-account routing: temporary ineligibility never hops to a
 	// sibling. Explicit pool/account reassignment invalidates the old affinity
 	// and reselects from the current primary pool on this request.
-	authID, decline := s.engine.pickPool(scoped, primary, binding.CrossPoolExempt, poolID, memberPools)
+	authID, decline, scope := s.engine.pickPool(scoped, primary, binding.CrossPoolExempt, poolID, memberPools)
 	if authID != "" {
 		resp := selected(authID)
 		return &resp
@@ -409,9 +409,11 @@ func (s *Service) pickOAuthLayer(request SchedulerPickRequest, candidates []sche
 	}
 	if decline == "account_pool_no_candidates" {
 		resp := reject("account_pool_unavailable", http.StatusServiceUnavailable, true, "assigned account pool has no eligible candidates for this request; deferring to the api-key provider if configured")
+		resp.CooldownScope = scope
 		return &resp
 	}
 	resp := reject("account_pool_unavailable", http.StatusServiceUnavailable, true, "bound account is not an eligible candidate for this request; deferring to the api-key provider if configured")
+	resp.CooldownScope = scope
 	return &resp
 }
 

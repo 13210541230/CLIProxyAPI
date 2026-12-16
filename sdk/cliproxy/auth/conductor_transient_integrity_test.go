@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	internallogging "github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
@@ -1008,5 +1009,53 @@ func TestCodexRouteRateLimitLocalDeadline(t *testing.T) {
 	turn := issue7017TransientError{msg: issue7017TurnBody()}
 	if got := m.withCodexRetryAfterHint(ctx, turn, "codex", a); got != turn {
 		t.Fatal("route default applied to turn limit")
+	}
+}
+
+func TestProtectedPoolCooldownResponse(t *testing.T) {
+	const model = "gpt-5.6-terra"
+	ctx := context.Background()
+	m := NewManager(nil, nil, nil)
+	cfg := &config.Config{}
+	cfg.CodexAccountProtection = true
+	m.SetConfig(cfg)
+	ids := registerOverloadAuths(t, m, 3)
+	first := time.Now().Add(3 * time.Minute)
+	for i, id := range ids {
+		a, _ := m.GetByID(id)
+		a.Attributes[AttributeAuthKind] = AuthKindOAuth
+		if i < 2 {
+			until := first.Add(time.Duration(i) * time.Minute)
+			a.ModelStates = map[string]*ModelState{model: {Unavailable: true, NextRetryAfter: until, Quota: QuotaState{Exceeded: true, NextRecoverAt: until}}}
+		}
+		if _, err := m.Update(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.RegisterExecutor(&mockCustomErrorExecutor{identifier: "codex"})
+	for _, tc := range []struct {
+		name  string
+		scope []string
+		want  time.Time
+	}{
+		{"bound", ids[1:2], first.Add(time.Minute)}, {"primary", ids[:2], first}, {"mixed", ids, time.Time{}}, {"missing", []string{"unknown"}, time.Time{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scheduler := &fakePluginScheduler{handled: true, pick: func(context.Context, pluginapi.SchedulerPickRequest) (pluginapi.SchedulerPickResponse, bool, error) {
+				return pluginapi.SchedulerPickResponse{Decision: pluginapi.SchedulerDecisionReject, CooldownScope: tc.scope}, true, &Error{Code: "account_pool_unavailable", HTTPStatus: 503, Retryable: true}
+			}}
+			m.SetPluginScheduler(&exclusiveTransientTestScheduler{fakePluginScheduler: scheduler})
+			_, err := m.ExecuteStream(ctx, []string{"codex"}, cliproxyexecutor.Request{Model: model}, cliproxyexecutor.Options{})
+			var cooldown *modelCooldownError
+			if tc.want.IsZero() {
+				if statusCodeFromError(err) != 503 {
+					t.Fatalf("want 503, got %v", err)
+				}
+				return
+			}
+			if !errors.As(err, &cooldown) || !cooldown.RetryDeadline().Equal(tc.want) || cooldown.Headers().Get("Retry-After") == "" {
+				t.Fatalf("want pool cooldown until %s, got %v", tc.want, err)
+			}
+		})
 	}
 }

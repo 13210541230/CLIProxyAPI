@@ -103,10 +103,11 @@ func (e *Engine) borrowableLocked(authID string, now time.Time) bool {
 // used to validate existing session bindings. Revoking an exemption alone does
 // not erase a borrowed binding, but pool reassignment does.
 type poolSelection struct {
-	primary     map[string]struct{}
-	borrow      bool
-	poolID      string
-	memberPools map[string][]string
+	cooldownScope []string
+	primary       map[string]struct{}
+	borrow        bool
+	poolID        string
+	memberPools   map[string][]string
 }
 
 func (selection *poolSelection) needsRebind(binding sessionBinding) bool {
