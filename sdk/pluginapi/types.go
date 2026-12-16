@@ -1338,6 +1338,8 @@ type RequestInterceptRequest struct {
 	AuthID string
 	// AuthIndex is the stable CPA auth index used to key per-account plugin settings.
 	AuthIndex string
+	// UpstreamAccount is the selected OAuth email or an opaque credential index.
+	UpstreamAccount string
 	// AuthProvider is the selected credential provider after auth selection.
 	AuthProvider string
 	// AllowExecutorOverride permits an after-auth interceptor to select another executor for generation requests.
@@ -1432,12 +1434,14 @@ type RequestCompletion struct {
 	StatusCode     int
 	Error          string
 	// ErrorCode, ErrorType, and ErrorSummary are sanitized structured details for failures.
-	ErrorCode    string
-	ErrorType    string
-	ErrorSummary string
-	StartedAt    time.Time
-	CompletedAt  time.Time
-	Metadata     map[string]any
+	ErrorCode         string
+	ErrorType         string
+	ErrorSummary      string
+	RetryAt           string
+	RetryAfterSeconds int64
+	StartedAt         time.Time
+	CompletedAt       time.Time
+	Metadata          map[string]any
 }
 
 // ResponseInterceptRequest describes a successful non-streaming response.

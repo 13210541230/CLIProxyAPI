@@ -35,6 +35,9 @@ type Record struct {
 	StatusCode            int       `json:"status_code"`
 	ErrorCode             string    `json:"error_code,omitempty"`
 	ErrorType             string    `json:"error_type,omitempty"`
+	RetryAt               string    `json:"retry_at,omitempty"`
+	RetryAfterSeconds     int64     `json:"retry_after_seconds,omitempty"`
+	UpstreamAccounts      []string  `json:"upstream_accounts,omitempty"`
 	ErrorSummary          string    `json:"error_summary,omitempty"`
 	Text                  string    `json:"text"`
 	TextAvailable         bool      `json:"text_available"`
@@ -615,6 +618,13 @@ func rewriteFile(path string, records []Record) error {
 }
 
 func mergeDraft(current, next Record) Record {
+	accounts := current.UpstreamAccounts
+	for _, account := range next.UpstreamAccounts {
+		if len(accounts) == 0 || accounts[len(accounts)-1] != account {
+			accounts = append(accounts, account)
+		}
+	}
+	next.UpstreamAccounts = accounts
 	if current.TextAvailable && !next.TextAvailable {
 		next.Text = current.Text
 		next.TextAvailable = true
@@ -631,6 +641,7 @@ func mergeDraft(current, next Record) Record {
 }
 
 func mergeFinal(draft, final Record) Record {
+	final.UpstreamAccounts = draft.UpstreamAccounts
 	final.ID = draft.ID
 	final.KeyHash = draft.KeyHash
 	final.CreatedAt = draft.CreatedAt

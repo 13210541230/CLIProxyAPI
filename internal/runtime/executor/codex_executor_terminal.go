@@ -197,7 +197,7 @@ func codexTerminalFailureStatus(body []byte) int {
 		return http.StatusUnauthorized
 	case errorType == "permission_error", errorCode == "forbidden", errorCode == "permission_denied":
 		return http.StatusForbidden
-	case errorType == "rate_limit_error", errorCode == "rate_limit_exceeded":
+	case errorType == "rate_limit_error", errorCode == "rate_limit_exceeded", errorCode == "route_rate_limit_exceeded":
 		return http.StatusTooManyRequests
 	case errorType == "invalid_request_error", errorType == "bad_request_error", errorType == "image_generation_user_error", errorCode == "invalid_value", errorCode == "invalid_request_error":
 		return http.StatusBadRequest
@@ -348,12 +348,43 @@ func newCodexStatusErrWithHeadersAndCooling(statusCode int, headers http.Header,
 	// header so per-turn admission limits cool until their real deadline.
 	if retryAfter := parseCodexRetryAfter(errCode, body, time.Now()); retryAfter != nil {
 		err.retryAfter = retryAfter
-	} else if errCode == http.StatusTooManyRequests {
+	} else if errCode == http.StatusTooManyRequests || isCodexOverloadWithRetryHint(errCode, body) {
 		if retryAfter := parseRetryAfterHeader(headers, time.Now()); retryAfter != nil {
 			err.retryAfter = retryAfter
+		} else {
+			err.retryAfter = codexEmbeddedRetryAfter(body)
 		}
 	}
 	return err
+}
+
+func isCodexOverloadWithRetryHint(status int, body []byte) bool {
+	return status >= 500 && status <= 599 && strings.EqualFold(codexErrorCodeOf(body), "server_is_overloaded")
+}
+
+// Codex can deliver timing headers inside a terminal error on an established stream.
+func codexEmbeddedRetryAfter(body []byte) *time.Duration {
+	node := ojson.GetBytesNoCopy(body, "error.headers")
+	if !node.IsObject() {
+		return nil
+	}
+	headers := make(http.Header)
+	node.ForEach(func(key, value ojson.Result) bool {
+		name := key.String()
+		if strings.EqualFold(name, "Retry-After") || strings.EqualFold(name, "Retry-After-Ms") {
+			headers.Set(name, value.String())
+		}
+		return true
+	})
+	if delay := parseRetryAfterHeader(headers, time.Now()); delay != nil {
+		return delay
+	}
+	ms, err := strconv.ParseUint(headers.Get("Retry-After-Ms"), 10, 63)
+	if err != nil || ms > uint64((1<<63-1)/time.Millisecond) {
+		return nil
+	}
+	delay := time.Duration(ms) * time.Millisecond
+	return &delay
 }
 
 func classifyCodexStatusError(statusCode int, body []byte) []byte {
@@ -474,18 +505,19 @@ func codexErrorCodeOf(errorBody []byte) string {
 }
 
 // isCodexTransientCapacityError covers every Codex capacity rejection that
-// is transient and model-scoped: the legacy model-at-capacity wording and
-// the per-turn admission rejection. An explicit error code other than the
-// capacity codes keeps its existing handling, so a generic
-// rate_limit_exceeded rejection is never downgraded by message text.
+// is transient and model-scoped: the legacy model-at-capacity wording, the
+// per-turn admission rejection, and the edge-route rate limit. An explicit
+// error code other than the capacity codes keeps its existing handling, so a
+// generic rate_limit_exceeded rejection is never downgraded by message text.
 func isCodexTransientCapacityError(errorBody []byte) bool {
-	if code := codexErrorCodeOf(errorBody); code != "" &&
-		!strings.EqualFold(code, "turn_rate_limit_exceeded") &&
-		!strings.EqualFold(code, "model_at_capacity") &&
-		!strings.EqualFold(code, "model_is_at_capacity") {
+	switch strings.ToLower(codexErrorCodeOf(errorBody)) {
+	case "route_rate_limit_exceeded":
+		return true
+	case "", "turn_rate_limit_exceeded", "model_at_capacity", "model_is_at_capacity":
+		return isCodexModelCapacityError(errorBody) || isCodexTurnRateLimitError(errorBody)
+	default:
 		return false
 	}
-	return isCodexModelCapacityError(errorBody) || isCodexTurnRateLimitError(errorBody)
 }
 
 func isCodexModelCapacityError(errorBody []byte) bool {
@@ -741,7 +773,7 @@ func isCodexOverloadBootstrapFailure(body []byte) bool {
 	switch {
 	case errorType == "service_unavailable_error", errorCode == "server_is_overloaded":
 		return true
-	case errorType == "rate_limit_error", errorCode == "rate_limit_exceeded":
+	case errorType == "rate_limit_error", errorCode == "rate_limit_exceeded", errorCode == "route_rate_limit_exceeded":
 		return true
 	case (errorType == "server_error" || errorCode == "server_error") && strings.Contains(errorMessage, "you can retry your request"):
 		return true

@@ -1754,3 +1754,20 @@ func TestApplyRequestInterceptors_ReadOnlyInterceptorDoesNotReallocatePayload_Is
 		t.Fatal("applyRequestInterceptorsBeforeAuth reallocated opts.OriginalRequest when interceptor did not mutate body")
 	}
 }
+
+func TestClientAndAuditCooldownDeadline(t *testing.T) {
+	err := coreauth.NewModelCooldownError("test-model", "codex", 9*time.Second)
+	var audit pluginapi.RequestCompletion
+	tracker := requestLifecycleTracker{ctx: context.Background(), host: &handlerInterceptorTestHost{completeRequest: func(_ context.Context, c pluginapi.RequestCompletion) { audit = c }}}
+	tracker.complete(pluginapi.RequestCompletionFailed, 429, err)
+	deadline, parseErr := time.Parse(time.RFC3339Nano, audit.RetryAt)
+	if parseErr != nil || audit.RetryAfterSeconds != 9 {
+		t.Fatalf("audit deadline=%q seconds=%d", audit.RetryAt, audit.RetryAfterSeconds)
+	}
+	shown := deadline.In(time.FixedZone("UTC+8", 8*3600)).Format("2006-01-02 15:04:05 MST")
+	for _, body := range [][]byte{BuildErrorResponseBodyWithError(429, err.Error(), err), BuildOpenAIResponsesStreamFailedChunk(429, err.Error(), 3)} {
+		if !strings.Contains(string(body), shown) || !strings.Contains(string(body), `"reset_seconds":9`) {
+			t.Fatalf("missing retry advice: %s", body)
+		}
+	}
+}

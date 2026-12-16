@@ -129,6 +129,26 @@ func TestAllowedPassThroughAndLifecycleCorrelation(t *testing.T) {
 	}
 }
 
+func TestAuditTracksAccountsAndClientDeadline(t *testing.T) {
+	h, manager := newTestHandler(t)
+	ctx := context.Background()
+	req := Request{RequestID: "attempts", SourceFormat: "openai", Model: "test", Body: []byte(`{"messages":[{"role":"user","content":"hello"}]}`), Metadata: map[string]any{RequestPathMetadataKey: "/v1/chat/completions", KeyHashMetadataKey: "deadbeef"}}
+	for _, account := range []string{"", "first@example.test", "first@example.test", "second@example.test"} {
+		req.UpstreamAccount = account
+		if _, err := h.Intercept(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	final := Completion{RequestID: req.RequestID, SourceFormat: req.SourceFormat, Model: req.Model, Metadata: req.Metadata, Outcome: "failed", StatusCode: 429, RetryAfterSeconds: 9, RetryAt: "2030-01-01T00:00:09Z"}
+	if err := h.Complete(ctx, final); err != nil {
+		t.Fatal(err)
+	}
+	record, err := readRecord(manager, req.RequestID)
+	if err != nil || len(record.UpstreamAccounts) != 2 || record.UpstreamAccounts[0] != "first@example.test" || record.UpstreamAccounts[1] != "second@example.test" || record.RetryAt != final.RetryAt || record.RetryAfterSeconds != 9 {
+		t.Fatalf("unexpected audit record %+v, error %v", record, err)
+	}
+}
+
 func TestGlobalAuditDisabledSkipsRecordsButKeepsModelDeny(t *testing.T) {
 	handler, manager := newTestHandlerWithAudit(t, false)
 	setDeny(t, manager, "deadbeef", []string{"blocked"})

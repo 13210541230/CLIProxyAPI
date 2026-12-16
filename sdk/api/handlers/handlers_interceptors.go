@@ -2,8 +2,10 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -13,8 +15,10 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	coreexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
+	log "github.com/sirupsen/logrus"
 	"golang.org/x/net/context"
 )
 
@@ -162,6 +166,16 @@ func (t *requestLifecycleTracker) completeWithFailureDetails(outcome pluginapi.R
 		completion.CompletedAt = time.Now()
 		if err != nil {
 			completion.Error = err.Error()
+			if seconds, parseErr := strconv.ParseInt(coreauth.SafeResponseHeaders(err).Get("Retry-After"), 10, 64); parseErr == nil && seconds > 0 && seconds <= int64((1<<63-1)/time.Second) {
+				deadline := completion.CompletedAt.Add(time.Duration(seconds) * time.Second)
+				var timed interface{ RetryDeadline() time.Time }
+				if errors.As(err, &timed) {
+					deadline = timed.RetryDeadline()
+				}
+				completion.RetryAt = deadline.UTC().Format(time.RFC3339Nano)
+				completion.RetryAfterSeconds = seconds
+				log.WithFields(log.Fields{"request_id": completion.RequestID, "trace_id": completion.TraceID, "model": completion.Model, "retry_after_seconds": seconds, "retry_at": completion.RetryAt}).Info("client retry advised")
+			}
 		}
 		if t.skipPluginID != "" {
 			if host, ok := t.host.(requestLifecycleSkipHost); ok {
@@ -649,6 +663,7 @@ func (h *BaseAPIHandler) applyRequestInterceptorsAfterAuth(ctx context.Context, 
 		RequestedModel:        req.RequestedModel,
 		AuthID:                req.AuthID,
 		AuthIndex:             req.AuthIndex,
+		UpstreamAccount:       req.UpstreamAccount,
 		AuthProvider:          req.AuthProvider,
 		AllowExecutorOverride: req.AllowExecutorOverride,
 		Stream:                req.Stream,

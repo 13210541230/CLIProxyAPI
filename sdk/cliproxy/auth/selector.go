@@ -83,6 +83,7 @@ const (
 
 type modelCooldownError struct {
 	model    string
+	retryAt  time.Time
 	resetIn  time.Duration
 	provider string
 	cause    error
@@ -105,9 +106,12 @@ func newModelCooldownErrorWithCause(model, provider string, resetIn time.Duratio
 		model:    model,
 		provider: provider,
 		resetIn:  resetIn,
+		retryAt:  time.Now().Add(resetIn),
 		cause:    cause,
 	}
 }
+
+func (e *modelCooldownError) RetryDeadline() time.Time { return e.retryAt }
 
 func (e *modelCooldownError) IsModelCooldown() bool {
 	return true
@@ -139,7 +143,10 @@ func (e *modelCooldownError) Error() string {
 	} else {
 		displayDuration = displayDuration.Round(time.Second)
 	}
+	retryAt := e.retryAt.In(time.FixedZone("UTC+8", 8*60*60))
+	message += fmt.Sprintf(". Retry at %s (%d seconds).", retryAt.Format("2006-01-02 15:04:05 MST"), resetSeconds)
 	errorBody := map[string]any{
+		"retry_at":      retryAt.Format(time.RFC3339),
 		"code":          "model_cooldown",
 		"message":       message,
 		"model":         e.model,

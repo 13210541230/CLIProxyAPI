@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/MoeForge/moego/ojson"
 	internallogging "github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 )
@@ -326,9 +327,21 @@ func (e *codexRetryAfterHintError) RetryAfter() *time.Duration {
 	return &remaining
 }
 
+func isCodexRouteRateLimit(err *Error) bool {
+	if !isTransientRateLimitResultError(err) || statusCodeFromResult(err) != http.StatusTooManyRequests {
+		return false
+	}
+	for _, path := range []string{"error.code", "code", "body.error.code"} {
+		if code := ojson.Get(err.Message, path).String(); code != "" {
+			return strings.EqualFold(code, "route_rate_limit_exceeded")
+		}
+	}
+	return false
+}
+
 // withCodexRetryAfterHint preserves an HTTP response hint across attempt
 // contexts so that all retry layers respect the same upstream deadline.
-func withCodexRetryAfterHint(ctx context.Context, err error, provider string, auth *Auth) error {
+func (m *Manager) withCodexRetryAfterHint(ctx context.Context, err error, provider string, auth *Auth) error {
 	if err == nil || auth == nil || !strings.EqualFold(provider, "codex") || auth.AuthKind() != AuthKindOAuth {
 		return err
 	}
@@ -336,8 +349,15 @@ func withCodexRetryAfterHint(ctx context.Context, err error, provider string, au
 		return err
 	}
 	retryAfter := retryAfterFromErrorForAuth(err, provider, auth)
-	if retryAfter == nil || *retryAfter <= 0 {
+	if retryAfter == nil {
 		retryAfter = codexRetryAfter(ctx)
+	}
+	if retryAfter == nil && isCodexRouteRateLimit(resultErrorFromError(err)) && !m.cooldownDisabledForAuth(auth) {
+		wait := 30 * time.Second
+		if cfg := m.runtimeConfigSnapshot(); cfg != nil && cfg.RouteRateLimitCooldownSeconds > 0 {
+			wait = time.Duration(cfg.RouteRateLimitCooldownSeconds) * time.Second
+		}
+		retryAfter = &wait
 	}
 	if retryAfter == nil || *retryAfter <= 0 {
 		return err
@@ -352,7 +372,7 @@ func withCodexRetryAfterHint(ctx context.Context, err error, provider string, au
 func isCodexRetryHintApplicable(err error) bool {
 	rerr := resultErrorFromError(err)
 	return rerr != nil && !isApplyPatchToolArgumentFault(err) && !shouldSkipCredentialCooldown(rerr) && !isModelSupportResultError(rerr) &&
-		(isCodexTransientStatus(rerr) || isCodexTurnRateLimit(Result{Error: rerr}))
+		(isCodexTransientStatus(rerr) || isCodexTurnRateLimit(Result{Error: rerr}) || isCodexRouteRateLimit(rerr))
 }
 
 func hasCodexRetryAfterHint(err error, provider string, auth *Auth) bool {

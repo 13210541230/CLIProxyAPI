@@ -47,6 +47,9 @@ type AuditRecord struct {
 	StatusCode            int
 	ErrorCode             string
 	ErrorType             string
+	RetryAt               string
+	RetryAfterSeconds     int64
+	UpstreamAccounts      []string
 	ErrorSummary          string
 	Text                  string
 	TextAvailable         bool

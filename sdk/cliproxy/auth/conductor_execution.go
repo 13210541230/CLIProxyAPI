@@ -118,6 +118,30 @@ func preferredExecutionAttemptError(fallback, upstream error) error {
 	return markUpstreamExecutionAttempt(upstream)
 }
 
+// CodexAccountProtectionEnabled identifies local requests governed by bounded failover.
+func (m *Manager) CodexAccountProtectionEnabled(providers []string) bool {
+	cfg := m.runtimeConfigSnapshot()
+	return cfg != nil && cfg.CodexAccountProtection && !m.HomeEnabled() && len(providers) == 1 && strings.EqualFold(providers[0], "codex")
+}
+
+func protectedCooldownError(ctx context.Context, err error, model string) error {
+	var hint *codexRetryAfterHintError
+	if !errors.As(err, &hint) || isRequestTerminatedError(err) || isRequestStopError(err) {
+		return err
+	}
+	now := time.Now()
+	var first time.Time
+	for _, until := range transientScope(ctx).activeHintExclusions(now) {
+		if first.IsZero() || until.Before(first) {
+			first = until
+		}
+	}
+	if first.After(now) {
+		return newModelCooldownError(model, "codex", first.Sub(now))
+	}
+	return err
+}
+
 func (m *Manager) normalizeSessionAffinityNeverTerminalError(err error, providers []string, model string, opts cliproxyexecutor.Options) error {
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
@@ -181,6 +205,10 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 	}
 
 	defaultRequestRetry, maxRetryCredentials, maxWait := m.retrySettings()
+	protected := m.CodexAccountProtectionEnabled(normalized)
+	if protected && (maxRetryCredentials <= 0 || maxRetryCredentials > 2) {
+		maxRetryCredentials = 2
+	}
 
 	var lastErr error
 	var preferredUpstreamErr error
@@ -212,6 +240,9 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 			preferredUpstreamErr = errExec
 		}
 		lastErr = errExec
+		if protected {
+			break
+		}
 		wait, shouldRetry := m.shouldRetryAfterErrorWithAttempted(ctx, opts, errExec, attempt, normalized, retryModel, maxWait, -1, defaultRequestRetry, roundAttempted)
 		if !shouldRetry {
 			break
@@ -233,6 +264,9 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 		}
 		lastErr = preferredExecutionAttemptError(lastErr, preferredUpstreamErr)
 		lastErr = unwrapExecutionBoundaryError(lastErr)
+		if protected {
+			lastErr = protectedCooldownError(ctx, lastErr, retryModel)
+		}
 		lastErr = m.normalizeSessionAffinityNeverTerminalError(lastErr, normalized, retryModel, opts)
 		if hasAntigravityProvider(normalized) && shouldAttemptAntigravityCreditsFallback(m, lastErr, normalized) {
 			if resp, ok, errCredits := m.tryAntigravityCreditsExecute(ctx, req, opts); errCredits != nil {
@@ -264,6 +298,10 @@ func (m *Manager) ExecuteCount(ctx context.Context, providers []string, req clip
 	}
 
 	defaultRequestRetry, maxRetryCredentials, maxWait := m.retrySettings()
+	protected := m.CodexAccountProtectionEnabled(normalized)
+	if protected && (maxRetryCredentials <= 0 || maxRetryCredentials > 2) {
+		maxRetryCredentials = 2
+	}
 
 	var lastErr error
 	var preferredUpstreamErr error
@@ -295,6 +333,9 @@ func (m *Manager) ExecuteCount(ctx context.Context, providers []string, req clip
 			preferredUpstreamErr = errExec
 		}
 		lastErr = errExec
+		if protected {
+			break
+		}
 		wait, shouldRetry := m.shouldRetryAfterErrorWithAttempted(ctx, opts, errExec, attempt, normalized, retryModel, maxWait, -1, defaultRequestRetry, roundAttempted)
 		if !shouldRetry {
 			break
@@ -316,6 +357,9 @@ func (m *Manager) ExecuteCount(ctx context.Context, providers []string, req clip
 		}
 		lastErr = preferredExecutionAttemptError(lastErr, preferredUpstreamErr)
 		lastErr = unwrapExecutionBoundaryError(lastErr)
+		if protected {
+			lastErr = protectedCooldownError(ctx, lastErr, retryModel)
+		}
 		lastErr = m.normalizeSessionAffinityNeverTerminalError(lastErr, normalized, retryModel, opts)
 		return cliproxyexecutor.Response{}, lastErr
 	}
@@ -346,6 +390,10 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 	}
 
 	defaultRequestRetry, maxRetryCredentials, maxWait := m.retrySettings()
+	protected := m.CodexAccountProtectionEnabled(normalized)
+	if protected && (maxRetryCredentials <= 0 || maxRetryCredentials > 2) {
+		maxRetryCredentials = 2
+	}
 
 	var lastErr error
 	var preferredUpstreamErr error
@@ -394,6 +442,9 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 			return nil, unwrapExecutionBoundaryError(errStream)
 		}
 		lastErr = errStream
+		if protected {
+			break
+		}
 		wait, shouldRetry := m.shouldRetryAfterErrorWithAttempted(ctx, opts, errStream, attempt, normalized, retryModel, maxWait, homeRetryLimit, defaultRequestRetry, roundAttempted)
 		if !shouldRetry {
 			break
@@ -419,6 +470,9 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 			lastErr = preferredExecutionAttemptError(lastErr, preferredUpstreamErr)
 		}
 		lastErr = unwrapExecutionBoundaryError(lastErr)
+		if protected {
+			lastErr = protectedCooldownError(ctx, lastErr, retryModel)
+		}
 		lastErr = m.normalizeSessionAffinityNeverTerminalError(lastErr, normalized, retryModel, opts)
 		if hasAntigravityProvider(normalized) && shouldAttemptAntigravityCreditsFallback(m, lastErr, normalized) {
 			if result, ok, errCredits := m.tryAntigravityCreditsExecuteStream(ctx, req, opts); errCredits != nil {
@@ -450,12 +504,17 @@ func applyRequestAfterAuthInterceptor(ctx context.Context, executor ProviderExec
 		return req, opts, "", nil
 	}
 	toFormat := requestToFormat(provider, executor, req, opts)
+	var upstreamAccount string
 	authID, authIndex, authProvider := "", "", provider
 	if auth != nil {
 		authID = auth.ID
 		authIndex = strings.TrimSpace(auth.Index)
 		if authIndex == "" {
 			authIndex = auth.EnsureIndex()
+		}
+		upstreamAccount = authIndex
+		if kind, email := auth.AccountInfo(); kind == "oauth" && email != "" {
+			upstreamAccount = email
 		}
 		if strings.TrimSpace(auth.Provider) != "" {
 			authProvider = auth.Provider
@@ -468,6 +527,7 @@ func applyRequestAfterAuthInterceptor(ctx context.Context, executor ProviderExec
 		RequestedModel:        requestedModel,
 		AuthID:                authID,
 		AuthIndex:             authIndex,
+		UpstreamAccount:       upstreamAccount,
 		AuthProvider:          authProvider,
 		AllowExecutorOverride: allowExecutorOverride,
 		Stream:                opts.Stream,
@@ -760,7 +820,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 			executionSeq := m.nextExecutionSeq()
 			startExec := time.Now()
 			resp, errExec := executionExecutor.Execute(execCtx, auth, execReq, execOpts)
-			errExec = markUpstreamExecutionAttemptFromContext(execCtx, withCodexRetryAfterHint(execCtx, errExec, provider, auth))
+			errExec = markUpstreamExecutionAttemptFromContext(execCtx, m.withCodexRetryAfterHint(execCtx, errExec, provider, auth))
 			durationExec := time.Since(startExec)
 			if errExec != nil {
 				if hasUpstreamExecutionAttempt(errExec) {
@@ -781,7 +841,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 					executionSeq = m.nextExecutionSeq()
 					startRetry := time.Now()
 					resp, errExec = executionExecutor.Execute(execCtx, auth, execReq, execOpts)
-					errExec = markUpstreamExecutionAttemptFromContext(execCtx, withCodexRetryAfterHint(execCtx, errExec, provider, auth))
+					errExec = markUpstreamExecutionAttemptFromContext(execCtx, m.withCodexRetryAfterHint(execCtx, errExec, provider, auth))
 					durationRetry := time.Since(startRetry)
 					if errExec != nil {
 						if hasUpstreamExecutionAttempt(errExec) {
@@ -846,7 +906,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 				// single attempt. Rotation only happens after the same credential
 				// keeps failing. This runs after request-scoped classification so
 				// a 502 carrying a request fault is never blindly retried.
-				for transientAttempt := 0; transientAttempt < int(m.transientCredentialRetries.Load()); transientAttempt++ {
+				for transientAttempt := 0; !m.CodexAccountProtectionEnabled(providers) && transientAttempt < int(m.transientCredentialRetries.Load()); transientAttempt++ {
 					if !isTransientUpstreamError(errExec) || isRequestTerminatedError(errExec) || isApplyPatchToolArgumentFault(errExec) || hasCodexRetryAfterHint(errExec, provider, auth) {
 						break
 					}
@@ -854,7 +914,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 					executionSeq = m.nextExecutionSeq()
 					startRetry := time.Now()
 					resp, errExec = executionExecutor.Execute(execCtx, auth, execReq, execOpts)
-					errExec = markUpstreamExecutionAttemptFromContext(execCtx, withCodexRetryAfterHint(execCtx, errExec, provider, auth))
+					errExec = markUpstreamExecutionAttemptFromContext(execCtx, m.withCodexRetryAfterHint(execCtx, errExec, provider, auth))
 					if errExec != nil {
 						if hasUpstreamExecutionAttempt(errExec) {
 							upstreamErr = errExec
@@ -1053,7 +1113,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 			executionSeq := m.nextExecutionSeq()
 			startExec := time.Now()
 			resp, errExec := executor.CountTokens(execCtx, auth, execReq, execOpts)
-			errExec = markUpstreamExecutionAttemptFromContext(execCtx, withCodexRetryAfterHint(execCtx, errExec, provider, auth))
+			errExec = markUpstreamExecutionAttemptFromContext(execCtx, m.withCodexRetryAfterHint(execCtx, errExec, provider, auth))
 			durationExec := time.Since(startExec)
 			if errExec != nil {
 				if hasUpstreamExecutionAttempt(errExec) {
@@ -1074,7 +1134,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 					executionSeq = m.nextExecutionSeq()
 					startRetry := time.Now()
 					resp, errExec = executor.CountTokens(execCtx, auth, execReq, execOpts)
-					errExec = markUpstreamExecutionAttemptFromContext(execCtx, withCodexRetryAfterHint(execCtx, errExec, provider, auth))
+					errExec = markUpstreamExecutionAttemptFromContext(execCtx, m.withCodexRetryAfterHint(execCtx, errExec, provider, auth))
 					durationRetry := time.Since(startRetry)
 					if errExec != nil {
 						if hasUpstreamExecutionAttempt(errExec) {
@@ -1141,7 +1201,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 				// Same-credential retries on transient upstream failures before
 				// rotating credentials (see executeMixedOnce for rationale). Runs
 				// after request-scoped classification.
-				for transientAttempt := 0; transientAttempt < int(m.transientCredentialRetries.Load()); transientAttempt++ {
+				for transientAttempt := 0; !m.CodexAccountProtectionEnabled(providers) && transientAttempt < int(m.transientCredentialRetries.Load()); transientAttempt++ {
 					if !isTransientUpstreamError(errExec) || isRequestTerminatedError(errExec) || isApplyPatchToolArgumentFault(errExec) || hasCodexRetryAfterHint(errExec, provider, auth) {
 						break
 					}
@@ -1149,7 +1209,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 					executionSeq = m.nextExecutionSeq()
 					startRetry := time.Now()
 					resp, errExec = executor.CountTokens(execCtx, auth, execReq, execOpts)
-					errExec = markUpstreamExecutionAttemptFromContext(execCtx, withCodexRetryAfterHint(execCtx, errExec, provider, auth))
+					errExec = markUpstreamExecutionAttemptFromContext(execCtx, m.withCodexRetryAfterHint(execCtx, errExec, provider, auth))
 					if errExec != nil {
 						if hasUpstreamExecutionAttempt(errExec) {
 							upstreamErr = errExec
@@ -1563,7 +1623,7 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 			// classification so a 502 carrying a request fault is never blindly
 			// retried.
 			if selection == nil {
-				for transientAttempt := 0; transientAttempt < int(m.transientCredentialRetries.Load()); transientAttempt++ {
+				for transientAttempt := 0; !m.CodexAccountProtectionEnabled(providers) && transientAttempt < int(m.transientCredentialRetries.Load()); transientAttempt++ {
 					if !isTransientUpstreamError(errStream) || isRequestTerminatedError(errStream) || isApplyPatchToolArgumentFault(errStream) || hasCodexRetryAfterHint(errStream, provider, auth) {
 						break
 					}

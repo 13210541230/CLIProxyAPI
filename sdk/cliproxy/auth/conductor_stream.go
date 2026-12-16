@@ -183,6 +183,7 @@ func (m *Manager) wrapStreamResult(ctx context.Context, auth *Auth, provider, re
 		}
 		emit := func(chunk cliproxyexecutor.StreamChunk) bool {
 			if chunk.Err != nil && !failed {
+				chunk.Err = m.withCodexRetryAfterHint(ctx, chunk.Err, provider, auth)
 				failed = true
 				entry := logEntryWithRequestID(ctx)
 				warnLogUpstreamFailure(ctx, entry, provider, resultModel, auth, time.Since(streamStart), chunk.Err)
@@ -193,6 +194,9 @@ func (m *Manager) wrapStreamResult(ctx context.Context, auth *Auth, provider, re
 				result.CredentialScope = isCredentialScopedError(chunk.Err)
 				applyRequestScopedActionToResult(action, okAction, &result)
 				m.recordExecutionResult(ctx, result, auth, ephemeralResult)
+				if !okAction && m.CodexAccountProtectionEnabled([]string{provider}) {
+					chunk.Err = protectedCooldownError(ctx, chunk.Err, routeModel)
+				}
 			}
 			if !forward {
 				return false
@@ -466,7 +470,7 @@ func (m *Manager) executeStreamWithModelPool(ctx context.Context, executor Provi
 		executionSeq := m.nextExecutionSeq()
 		startStream := time.Now()
 		streamResult, errStream := executionExecutor.ExecuteStream(ctx, auth, execReq, execOpts)
-		errStream = markUpstreamExecutionAttemptFromContext(ctx, withCodexRetryAfterHint(ctx, errStream, provider, auth))
+		errStream = markUpstreamExecutionAttemptFromContext(ctx, m.withCodexRetryAfterHint(ctx, errStream, provider, auth))
 		if hasUpstreamExecutionAttempt(errStream) {
 			upstreamErr = errStream
 		}
@@ -488,7 +492,7 @@ func (m *Manager) executeStreamWithModelPool(ctx context.Context, executor Provi
 					executionSeq = m.nextExecutionSeq()
 					startRetry := time.Now()
 					streamResult, errStream = executionExecutor.ExecuteStream(ctx, auth, execReq, execOpts)
-					errStream = markUpstreamExecutionAttemptFromContext(ctx, withCodexRetryAfterHint(ctx, errStream, provider, auth))
+					errStream = markUpstreamExecutionAttemptFromContext(ctx, m.withCodexRetryAfterHint(ctx, errStream, provider, auth))
 					if hasUpstreamExecutionAttempt(errStream) {
 						upstreamErr = errStream
 					}
@@ -550,7 +554,7 @@ func (m *Manager) executeStreamWithModelPool(ctx context.Context, executor Provi
 		}
 
 		buffered, closed, bootstrapErr := readStreamBootstrap(ctx, streamResult.Chunks)
-		bootstrapErr = markUpstreamExecutionAttemptFromContext(ctx, withCodexRetryAfterHint(ctx, bootstrapErr, provider, auth))
+		bootstrapErr = markUpstreamExecutionAttemptFromContext(ctx, m.withCodexRetryAfterHint(ctx, bootstrapErr, provider, auth))
 		if hasUpstreamExecutionAttempt(bootstrapErr) {
 			upstreamErr = newStreamBootstrapError(bootstrapErr, streamResult.Headers)
 		}
@@ -572,7 +576,7 @@ func (m *Manager) executeStreamWithModelPool(ctx context.Context, executor Provi
 					executionSeq = m.nextExecutionSeq()
 					startRetry := time.Now()
 					retryStream, retryErr := executor.ExecuteStream(ctx, auth, execReq, execOpts)
-					retryErr = markUpstreamExecutionAttemptFromContext(ctx, withCodexRetryAfterHint(ctx, retryErr, provider, auth))
+					retryErr = markUpstreamExecutionAttemptFromContext(ctx, m.withCodexRetryAfterHint(ctx, retryErr, provider, auth))
 					retryStream, retryErr = validateStreamResult(retryStream, retryErr)
 					retryErr = markUpstreamExecutionAttemptFromContext(ctx, retryErr)
 					if retryErr != nil {
@@ -586,7 +590,7 @@ func (m *Manager) executeStreamWithModelPool(ctx context.Context, executor Provi
 					} else {
 						streamResult = retryStream
 						buffered, closed, bootstrapErr = readStreamBootstrap(ctx, streamResult.Chunks)
-						bootstrapErr = markUpstreamExecutionAttemptFromContext(ctx, withCodexRetryAfterHint(ctx, bootstrapErr, provider, auth))
+						bootstrapErr = markUpstreamExecutionAttemptFromContext(ctx, m.withCodexRetryAfterHint(ctx, bootstrapErr, provider, auth))
 						if bootstrapErr != nil {
 							warnLogUpstreamFailure(ctx, entry, provider, execModel, auth, time.Since(startRetry), bootstrapErr)
 						}

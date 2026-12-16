@@ -37,6 +37,7 @@ type Request struct {
 	Model                 string         `json:"Model"`
 	RequestedModel        string         `json:"RequestedModel"`
 	AuthID                string         `json:"AuthID"`
+	UpstreamAccount       string         `json:"UpstreamAccount"`
 	AuthIndex             string         `json:"AuthIndex"`
 	AuthProvider          string         `json:"AuthProvider"`
 	AllowExecutorOverride bool           `json:"AllowExecutorOverride"`
@@ -48,19 +49,21 @@ type Request struct {
 
 // Completion mirrors the public lifecycle completion envelope.
 type Completion struct {
-	RequestID      string         `json:"RequestID"`
-	TraceID        string         `json:"TraceID"`
-	SourceFormat   string         `json:"SourceFormat"`
-	Model          string         `json:"Model"`
-	RequestedModel string         `json:"RequestedModel"`
-	Stream         bool           `json:"Stream"`
-	Outcome        string         `json:"Outcome"`
-	StatusCode     int            `json:"StatusCode"`
-	Error          string         `json:"Error"`
-	ErrorCode      string         `json:"ErrorCode"`
-	ErrorType      string         `json:"ErrorType"`
-	ErrorSummary   string         `json:"ErrorSummary"` // Sanitized by CPA before it is sent to the plugin.
-	Metadata       map[string]any `json:"Metadata"`
+	RequestID         string `json:"RequestID"`
+	TraceID           string `json:"TraceID"`
+	SourceFormat      string `json:"SourceFormat"`
+	Model             string `json:"Model"`
+	RequestedModel    string `json:"RequestedModel"`
+	Stream            bool   `json:"Stream"`
+	Outcome           string `json:"Outcome"`
+	StatusCode        int    `json:"StatusCode"`
+	Error             string `json:"Error"`
+	ErrorCode         string `json:"ErrorCode"`
+	ErrorType         string `json:"ErrorType"`
+	RetryAt           string
+	RetryAfterSeconds int64
+	ErrorSummary      string         `json:"ErrorSummary"` // Sanitized by CPA before it is sent to the plugin.
+	Metadata          map[string]any `json:"Metadata"`
 }
 
 // Response mirrors the public interceptor response and keeps pass-through bytes unchanged.
@@ -141,6 +144,9 @@ func (h *Handler) Intercept(ctx context.Context, req Request) (Response, error) 
 			TextAvailable:         text.TextAvailable,
 			TextUnavailableReason: text.TextUnavailableReason,
 		}
+		if req.UpstreamAccount != "" {
+			record.UpstreamAccounts = []string{req.UpstreamAccount}
+		}
 		if denied {
 			record.Outcome = string("rejected")
 			record.StatusCode = http.StatusForbidden
@@ -198,15 +204,15 @@ func (h *Handler) Complete(ctx context.Context, completion Completion) error {
 			return fmt.Errorf("load policy for completion: %w", errPolicy)
 		}
 		return active.FinalizeAudit(ctx, store.AuditRecord{
-			KeyHash:         keyHash,
-			Model:           firstModel(completion.Model, completion.RequestedModel),
-			SourceFormat:    completion.SourceFormat,
-			RequestID:       completion.RequestID,
-			Outcome:         completion.Outcome,
-			StatusCode:      completion.StatusCode,
-			ErrorCode:       errorCode,
-			ErrorType:       errorType,
-			ErrorSummary:    errorSummary,
+			KeyHash:      keyHash,
+			Model:        firstModel(completion.Model, completion.RequestedModel),
+			SourceFormat: completion.SourceFormat,
+			RequestID:    completion.RequestID,
+			Outcome:      completion.Outcome,
+			StatusCode:   completion.StatusCode,
+			ErrorCode:    errorCode,
+			ErrorType:    errorType,
+			ErrorSummary: errorSummary, RetryAt: completion.RetryAt, RetryAfterSeconds: completion.RetryAfterSeconds,
 			SecuritySignal:  securitySignal,
 			SecurityMessage: securityMessage,
 		}, policy.AuditEnabled)

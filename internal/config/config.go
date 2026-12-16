@@ -106,6 +106,10 @@ type Config struct {
 	// 0 keeps the legacy default cooldown. Negative values disable these cooldowns.
 	TransientErrorCooldownSeconds int `yaml:"transient-error-cooldown-seconds" json:"transient-error-cooldown-seconds"`
 
+	// RouteRateLimitCooldownSeconds defaults to 30 for a Codex route rejection without a hint.
+	RouteRateLimitCooldownSeconds int  `yaml:"route-rate-limit-cooldown-seconds" json:"route-rate-limit-cooldown-seconds"`
+	CodexAccountProtection        bool `yaml:"codex-account-protection" json:"codex-account-protection"`
+
 	// AuthAutoRefreshWorkers overrides the size of the core auth auto-refresh and manual refresh-all worker pool.
 	// When <= 0, the default worker count is used.
 	AuthAutoRefreshWorkers int `yaml:"auth-auto-refresh-workers" json:"auth-auto-refresh-workers"`

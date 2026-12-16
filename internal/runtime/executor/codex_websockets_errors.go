@@ -61,9 +61,11 @@ func parseCodexWebsocketErrorWithCooling(payload []byte, modelLevelCooling bool)
 	} else if isCodexWebsocketConnectionLimitError(payload) {
 		retryAfter := time.Duration(0)
 		statusError.retryAfter = &retryAfter
-	} else if status == http.StatusTooManyRequests {
+	} else if status == http.StatusTooManyRequests || isCodexOverloadWithRetryHint(status, out) {
 		if retryAfter := parseRetryAfterHeader(headers, time.Now()); retryAfter != nil {
 			statusError.retryAfter = retryAfter
+		} else {
+			statusError.retryAfter = codexEmbeddedRetryAfter(out)
 		}
 	}
 	return statusErrWithHeaders{

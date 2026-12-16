@@ -153,7 +153,7 @@ func TestCodexRetryHintsDoNotOverrideRequestFaultClassification(t *testing.T) {
 		{code: http.StatusBadGateway, msg: applyPatchToolArgumentFaultMessage},
 	} {
 		err := turnRateLimitHeaderError{customStatusError: status, headers: http.Header{"Retry-After": []string{"30"}}}
-		wrapped := withCodexRetryAfterHint(context.Background(), err, "codex", auth)
+		wrapped := new(Manager).withCodexRetryAfterHint(context.Background(), err, "codex", auth)
 		if hasCodexRetryAfterHint(wrapped, "codex", auth) {
 			t.Fatalf("request fault must not become an account retry hint: %v", err)
 		}
@@ -991,5 +991,22 @@ func TestAuthUpdatePreservesNewerTransientHistory(t *testing.T) {
 				t.Fatalf("cooldown after update=%v, want %v", got, !newerSuccess)
 			}
 		})
+	}
+}
+
+func TestCodexRouteRateLimitLocalDeadline(t *testing.T) {
+	withQuotaCooldownEnabled(t)
+	m := NewManager(nil, nil, nil)
+	ctx, _ := m.withTransientRequestScope(context.Background())
+	a := &Auth{ID: "route-test", Provider: "codex", Attributes: map[string]string{AttributeAuthKind: AuthKindOAuth}}
+	err := issue7017TransientError{msg: `{"error":{"code":"route_rate_limit_exceeded"}}`}
+	hinted := m.withCodexRetryAfterHint(ctx, err, "codex", a)
+	clientErr := protectedCooldownError(ctx, hinted, "test-model")
+	if got := SafeResponseHeaders(clientErr).Get("Retry-After"); got != "30" {
+		t.Fatalf("route cooldown header = %q, want 30", got)
+	}
+	turn := issue7017TransientError{msg: issue7017TurnBody()}
+	if got := m.withCodexRetryAfterHint(ctx, turn, "codex", a); got != turn {
+		t.Fatal("route default applied to turn limit")
 	}
 }
