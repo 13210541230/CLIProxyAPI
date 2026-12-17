@@ -82,12 +82,13 @@ const (
 )
 
 type modelCooldownError struct {
-	poolScoped bool
-	model      string
-	retryAt    time.Time
-	resetIn    time.Duration
-	provider   string
-	cause      error
+	poolScoped             bool
+	clientRetryFiveSeconds bool
+	model                  string
+	retryAt                time.Time
+	resetIn                time.Duration
+	provider               string
+	cause                  error
 }
 
 // NewModelCooldownError creates an error representing model-level cooldown.
@@ -97,6 +98,12 @@ func NewModelCooldownError(model, provider string, resetIn time.Duration) error 
 
 func newModelCooldownError(model, provider string, resetIn time.Duration) *modelCooldownError {
 	return newModelCooldownErrorWithCause(model, provider, resetIn, nil)
+}
+
+func newClientModelCooldownErrorWithCause(model, provider string, resetIn time.Duration, cause error) *modelCooldownError {
+	err := newModelCooldownErrorWithCause(model, provider, resetIn, cause)
+	err.clientRetryFiveSeconds = true
+	return err
 }
 
 func newModelCooldownErrorWithCause(model, provider string, resetIn time.Duration, cause error) *modelCooldownError {
@@ -125,6 +132,13 @@ func (e *modelCooldownError) Unwrap() error {
 	return e.cause
 }
 
+func (e *modelCooldownError) clientDisplay() (time.Time, time.Duration) {
+	if e != nil && e.clientRetryFiveSeconds {
+		return time.Now().Add(5 * time.Second), 5 * time.Second
+	}
+	return e.retryAt, e.resetIn
+}
+
 func (e *modelCooldownError) Error() string {
 	modelName := e.model
 	if modelName == "" {
@@ -137,17 +151,19 @@ func (e *modelCooldownError) Error() string {
 	if e.provider != "" {
 		message = fmt.Sprintf("%s via provider %s", message, e.provider)
 	}
-	resetSeconds := int(math.Ceil(e.resetIn.Seconds()))
+	_, displayDuration := e.clientDisplay()
+	resetSeconds := int(math.Ceil(displayDuration.Seconds()))
 	if resetSeconds < 0 {
 		resetSeconds = 0
 	}
-	displayDuration := e.resetIn
+	// displayDuration is the client-visible wait and may be shorter than internal cooldown.
 	if displayDuration > 0 && displayDuration < time.Second {
 		displayDuration = time.Second
 	} else {
 		displayDuration = displayDuration.Round(time.Second)
 	}
-	retryAt := e.retryAt.In(time.FixedZone("UTC+8", 8*60*60))
+	retryAtValue, _ := e.clientDisplay()
+	retryAt := retryAtValue.In(time.FixedZone("UTC+8", 8*60*60))
 	message += fmt.Sprintf(". Retry at %s (%d seconds).", retryAt.Format("2006-01-02 15:04:05 MST"), resetSeconds)
 	errorBody := map[string]any{
 		"retry_at":      retryAt.Format(time.RFC3339),
@@ -365,7 +381,8 @@ func (e *modelCooldownError) StatusCode() int {
 func (e *modelCooldownError) Headers() http.Header {
 	headers := make(http.Header)
 	headers.Set("Content-Type", "application/json")
-	resetSeconds := int(math.Ceil(e.resetIn.Seconds()))
+	_, displayDuration := e.clientDisplay()
+	resetSeconds := int(math.Ceil(displayDuration.Seconds()))
 	if resetSeconds < 0 {
 		resetSeconds = 0
 	}

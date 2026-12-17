@@ -135,7 +135,7 @@ func (e *poolCooldownRejection) Unwrap() error { return e.cause }
 func protectedCooldownError(ctx context.Context, err error, model string) error {
 	var rejected *poolCooldownRejection
 	if errors.As(err, &rejected) && rejected.deadline.After(time.Now()) {
-		cooldown := newModelCooldownError(model, "codex", time.Until(rejected.deadline))
+		cooldown := newClientModelCooldownErrorWithCause(model, "codex", time.Until(rejected.deadline), nil)
 		cooldown.retryAt = rejected.deadline
 		cooldown.poolScoped = true
 		return cooldown
