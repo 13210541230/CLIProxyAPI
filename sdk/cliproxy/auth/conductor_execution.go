@@ -160,6 +160,20 @@ func (e *poolCooldownRejection) Error() string { return e.cause.Error() }
 func (e *poolCooldownRejection) Unwrap() error { return e.cause }
 
 func protectedCooldownError(ctx context.Context, err error, model string) error {
+	if isRequestTerminatedError(err) || isRequestStopError(err) {
+		return err
+	}
+	// Advertise a new scheduler check while preserving the account recovery state.
+	switch local := err.(type) {
+	case *authUnavailableError:
+		copy := *local
+		copy.retryAfter = clientRetryInterval
+		return &copy
+	case *modelCooldownError:
+		copy := *local
+		copy.clientRetryAt = time.Now().Add(clientRetryInterval)
+		return &copy
+	}
 	var rejected *poolCooldownRejection
 	if errors.As(err, &rejected) && rejected.deadline.After(time.Now()) {
 		cooldown := newClientModelCooldownErrorWithCause(model, "codex", time.Until(rejected.deadline), nil)
@@ -179,7 +193,7 @@ func protectedCooldownError(ctx context.Context, err error, model string) error 
 		}
 	}
 	if first.After(now) {
-		return newModelCooldownError(model, "codex", first.Sub(now))
+		return newClientModelCooldownErrorWithCause(model, "codex", first.Sub(now), nil)
 	}
 	return err
 }

@@ -1003,8 +1003,8 @@ func TestCodexRouteRateLimitLocalDeadline(t *testing.T) {
 	err := issue7017TransientError{msg: `{"error":{"code":"route_rate_limit_exceeded"}}`}
 	hinted := m.withCodexRetryAfterHint(ctx, err, "codex", a)
 	clientErr := protectedCooldownError(ctx, hinted, "test-model")
-	if got := SafeResponseHeaders(clientErr).Get("Retry-After"); got != "30" {
-		t.Fatalf("route cooldown header = %q, want 30", got)
+	if got := SafeResponseHeaders(clientErr).Get("Retry-After"); got != "5" {
+		t.Fatalf("route cooldown header = %q, want 5", got)
 	}
 	turn := issue7017TransientError{msg: issue7017TurnBody()}
 	if got := m.withCodexRetryAfterHint(ctx, turn, "codex", a); got != turn {
@@ -1053,7 +1053,7 @@ func TestProtectedPoolCooldownResponse(t *testing.T) {
 				}
 				return
 			}
-			if !errors.As(err, &cooldown) || !cooldown.RetryDeadline().Equal(tc.want) || cooldown.Headers().Get("Retry-After") == "" {
+			if !errors.As(err, &cooldown) || !cooldown.retryAt.Equal(tc.want) || cooldown.Headers().Get("Retry-After") != "5" || time.Until(cooldown.RetryDeadline()) > 5*time.Second {
 				t.Fatalf("want pool cooldown until %s, got %v", tc.want, err)
 			}
 		})
@@ -1183,5 +1183,17 @@ func TestProtected429FreezesAllModelsOnlyWithoutHint(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestProtectedUnavailableClientRetry(t *testing.T) {
+	now := time.Now()
+	original := newAuthUnavailableErrorWithCause(now.Add(306*time.Second), now, &Error{HTTPStatus: 502, Message: "server_is_overloaded"})
+	shown := protectedCooldownError(context.Background(), original, "model")
+	if got := SafeResponseHeaders(shown).Get("Retry-After"); got != "5" {
+		t.Fatalf("client retry %s", got)
+	}
+	if got := SafeResponseHeaders(original).Get("Retry-After"); got != "306" {
+		t.Fatalf("original deadline changed: %s", got)
 	}
 }

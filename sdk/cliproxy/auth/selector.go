@@ -82,13 +82,13 @@ const (
 )
 
 type modelCooldownError struct {
-	poolScoped             bool
-	clientRetryFiveSeconds bool
-	model                  string
-	retryAt                time.Time
-	resetIn                time.Duration
-	provider               string
-	cause                  error
+	poolScoped    bool
+	clientRetryAt time.Time
+	model         string
+	retryAt       time.Time
+	resetIn       time.Duration
+	provider      string
+	cause         error
 }
 
 // NewModelCooldownError creates an error representing model-level cooldown.
@@ -102,7 +102,7 @@ func newModelCooldownError(model, provider string, resetIn time.Duration) *model
 
 func newClientModelCooldownErrorWithCause(model, provider string, resetIn time.Duration, cause error) *modelCooldownError {
 	err := newModelCooldownErrorWithCause(model, provider, resetIn, cause)
-	err.clientRetryFiveSeconds = true
+	err.clientRetryAt = time.Now().Add(clientRetryInterval)
 	return err
 }
 
@@ -119,7 +119,12 @@ func newModelCooldownErrorWithCause(model, provider string, resetIn time.Duratio
 	}
 }
 
-func (e *modelCooldownError) RetryDeadline() time.Time { return e.retryAt }
+const clientRetryInterval = 5 * time.Second
+
+func (e *modelCooldownError) RetryDeadline() time.Time {
+	deadline, _ := e.clientDisplay()
+	return deadline
+}
 
 func (e *modelCooldownError) IsModelCooldown() bool {
 	return true
@@ -133,8 +138,8 @@ func (e *modelCooldownError) Unwrap() error {
 }
 
 func (e *modelCooldownError) clientDisplay() (time.Time, time.Duration) {
-	if e != nil && e.clientRetryFiveSeconds {
-		return time.Now().Add(5 * time.Second), 5 * time.Second
+	if !e.clientRetryAt.IsZero() {
+		return e.clientRetryAt, clientRetryInterval
 	}
 	return e.retryAt, e.resetIn
 }
