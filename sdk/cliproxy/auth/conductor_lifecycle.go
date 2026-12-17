@@ -393,6 +393,9 @@ func (m *Manager) updateInternalLocked(ctx context.Context, base, auth *Auth, mo
 	auth.Success = existing.Success
 	auth.Failed = existing.Failed
 	auth.recentRequests = existing.recentRequests
+	if existing.localRateLimitUntil.After(auth.localRateLimitUntil) {
+		auth.localRateLimitUntil = existing.localRateLimitUntil
+	}
 	if auth.Generation <= existing.Generation {
 		auth.Generation = existing.Generation + 1
 	} else {

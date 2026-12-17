@@ -469,6 +469,9 @@ func (m *Manager) executeStreamWithModelPool(ctx context.Context, executor Provi
 		ctx = syncMetadataSessionToContext(ctx, execOpts.Metadata)
 		executionSeq := m.nextExecutionSeq()
 		startStream := time.Now()
+		if errFreeze := m.accountFreezeBeforeDispatch(auth, routeModel); errFreeze != nil {
+			return nil, errFreeze
+		}
 		streamResult, errStream := executionExecutor.ExecuteStream(ctx, auth, execReq, execOpts)
 		errStream = markUpstreamExecutionAttemptFromContext(ctx, m.withCodexRetryAfterHint(ctx, errStream, provider, auth))
 		if hasUpstreamExecutionAttempt(errStream) {
@@ -491,6 +494,9 @@ func (m *Manager) executeStreamWithModelPool(ctx context.Context, executor Provi
 					ctx = syncMetadataSessionToContext(ctx, execOpts.Metadata)
 					executionSeq = m.nextExecutionSeq()
 					startRetry := time.Now()
+					if errFreeze := m.accountFreezeBeforeDispatch(auth, routeModel); errFreeze != nil {
+						return nil, errFreeze
+					}
 					streamResult, errStream = executionExecutor.ExecuteStream(ctx, auth, execReq, execOpts)
 					errStream = markUpstreamExecutionAttemptFromContext(ctx, m.withCodexRetryAfterHint(ctx, errStream, provider, auth))
 					if hasUpstreamExecutionAttempt(errStream) {
@@ -575,6 +581,9 @@ func (m *Manager) executeStreamWithModelPool(ctx context.Context, executor Provi
 					ctx = newUpstreamAttemptContext(ctx)
 					executionSeq = m.nextExecutionSeq()
 					startRetry := time.Now()
+					if errFreeze := m.accountFreezeBeforeDispatch(auth, routeModel); errFreeze != nil {
+						return nil, errFreeze
+					}
 					retryStream, retryErr := executor.ExecuteStream(ctx, auth, execReq, execOpts)
 					retryErr = markUpstreamExecutionAttemptFromContext(ctx, m.withCodexRetryAfterHint(ctx, retryErr, provider, auth))
 					retryStream, retryErr = validateStreamResult(retryStream, retryErr)

@@ -851,6 +851,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 		executor = executorForAuth(executor, auth)
 		var authErr error
 		didRefreshOnUnauthorized := false
+	accountModels:
 		for _, upstreamModel := range models {
 			execCtx = newUpstreamAttemptContext(execCtx)
 			resultModel := m.stateModelForExecution(auth, routeModel, upstreamModel, pooled)
@@ -894,6 +895,10 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 			execCtx = syncMetadataSessionToContext(execCtx, execOpts.Metadata)
 			executionSeq := m.nextExecutionSeq()
 			startExec := time.Now()
+			if errFreeze := m.accountFreezeBeforeDispatch(auth, routeModel); errFreeze != nil {
+				authErr = errFreeze
+				break accountModels
+			}
 			resp, errExec := executionExecutor.Execute(execCtx, auth, execReq, execOpts)
 			errExec = markUpstreamExecutionAttemptFromContext(execCtx, m.withCodexRetryAfterHint(execCtx, errExec, provider, auth))
 			durationExec := time.Since(startExec)
@@ -915,6 +920,10 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 					execCtx = syncMetadataSessionToContext(execCtx, execOpts.Metadata)
 					executionSeq = m.nextExecutionSeq()
 					startRetry := time.Now()
+					if errFreeze := m.accountFreezeBeforeDispatch(auth, routeModel); errFreeze != nil {
+						authErr = errFreeze
+						break accountModels
+					}
 					resp, errExec = executionExecutor.Execute(execCtx, auth, execReq, execOpts)
 					errExec = markUpstreamExecutionAttemptFromContext(execCtx, m.withCodexRetryAfterHint(execCtx, errExec, provider, auth))
 					durationRetry := time.Since(startRetry)
@@ -988,6 +997,10 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 					execCtx = newUpstreamAttemptContext(execCtx)
 					executionSeq = m.nextExecutionSeq()
 					startRetry := time.Now()
+					if errFreeze := m.accountFreezeBeforeDispatch(auth, routeModel); errFreeze != nil {
+						authErr = errFreeze
+						break accountModels
+					}
 					resp, errExec = executionExecutor.Execute(execCtx, auth, execReq, execOpts)
 					errExec = markUpstreamExecutionAttemptFromContext(execCtx, m.withCodexRetryAfterHint(execCtx, errExec, provider, auth))
 					if errExec != nil {
@@ -1157,6 +1170,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 		executor = executorForAuth(executor, auth)
 		var authErr error
 		didRefreshOnUnauthorized := false
+	accountModels:
 		for _, upstreamModel := range models {
 			execCtx = newUpstreamAttemptContext(execCtx)
 			resultModel := m.stateModelForExecution(auth, routeModel, upstreamModel, pooled)
@@ -1195,6 +1209,10 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 			execCtx = syncMetadataSessionToContext(execCtx, execOpts.Metadata)
 			executionSeq := m.nextExecutionSeq()
 			startExec := time.Now()
+			if errFreeze := m.accountFreezeBeforeDispatch(auth, routeModel); errFreeze != nil {
+				authErr = errFreeze
+				break accountModels
+			}
 			resp, errExec := executor.CountTokens(execCtx, auth, execReq, execOpts)
 			errExec = markUpstreamExecutionAttemptFromContext(execCtx, m.withCodexRetryAfterHint(execCtx, errExec, provider, auth))
 			durationExec := time.Since(startExec)
@@ -1216,6 +1234,10 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 					execCtx = syncMetadataSessionToContext(execCtx, execOpts.Metadata)
 					executionSeq = m.nextExecutionSeq()
 					startRetry := time.Now()
+					if errFreeze := m.accountFreezeBeforeDispatch(auth, routeModel); errFreeze != nil {
+						authErr = errFreeze
+						break accountModels
+					}
 					resp, errExec = executor.CountTokens(execCtx, auth, execReq, execOpts)
 					errExec = markUpstreamExecutionAttemptFromContext(execCtx, m.withCodexRetryAfterHint(execCtx, errExec, provider, auth))
 					durationRetry := time.Since(startRetry)
@@ -1291,6 +1313,10 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 					execCtx = newUpstreamAttemptContext(execCtx)
 					executionSeq = m.nextExecutionSeq()
 					startRetry := time.Now()
+					if errFreeze := m.accountFreezeBeforeDispatch(auth, routeModel); errFreeze != nil {
+						authErr = errFreeze
+						break accountModels
+					}
 					resp, errExec = executor.CountTokens(execCtx, auth, execReq, execOpts)
 					errExec = markUpstreamExecutionAttemptFromContext(execCtx, m.withCodexRetryAfterHint(execCtx, errExec, provider, auth))
 					if errExec != nil {

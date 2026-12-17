@@ -407,6 +407,25 @@ func (m *Manager) withCodexRetryAfterHint(ctx context.Context, err error, provid
 	return &codexRetryAfterHintError{cause: err, until: until}
 }
 
+// Recheck the live account after admission. The selection snapshot can predate
+// another request's upstream Retry-After, especially when admission queued.
+func (m *Manager) accountFreezeBeforeDispatch(auth *Auth, model string) error {
+	if auth == nil || !strings.EqualFold(auth.Provider, "codex") || m.HomeEnabled() {
+		return nil
+	}
+	m.mu.RLock()
+	current := m.auths[auth.ID]
+	var until time.Time
+	if current != nil {
+		until = current.localRateLimitUntil
+	}
+	m.mu.RUnlock()
+	if remaining := time.Until(until); remaining > 0 {
+		return newModelCooldownError(model, auth.Provider, remaining)
+	}
+	return nil
+}
+
 // Publish the short, account-wide admission pause to every model shard.
 func (m *Manager) freezeRateLimitedAccount(source *Auth, until time.Time) {
 	release := m.lockAuthMutation(source.ID)

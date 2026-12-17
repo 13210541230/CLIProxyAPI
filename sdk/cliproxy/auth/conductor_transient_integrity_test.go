@@ -1244,3 +1244,34 @@ func TestProtectedPoolReturnsShortestAccountFreeze(t *testing.T) {
 		}
 	}
 }
+
+func TestAccountFreezeSurvivesSelectionAndAuthUpdate(t *testing.T) {
+	for _, status := range []int{502, 503} {
+		m := NewManager(nil, nil, nil)
+		cfg := &config.Config{}
+		cfg.CodexAccountProtection = true
+		m.SetConfig(cfg)
+		ids := registerOverloadAuths(t, m, 2)
+		a, _ := m.GetByID(ids[0])
+		a.Attributes[AttributeAuthKind] = AuthKindOAuth
+		a, err := m.Update(context.Background(), a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := newUpstreamAttemptContext(context.Background())
+		internallogging.SetResponseHeaders(ctx, http.Header{"Retry-After": {"368"}})
+		m.withCodexRetryAfterHint(ctx, customStatusError{code: status, msg: "server_is_overloaded"}, "codex", a)
+		m.freezeRateLimitedAccount(a, time.Now().Add(time.Second))
+		if _, err := m.Update(context.Background(), a); err != nil {
+			t.Fatal(err)
+		}
+		block := m.accountFreezeBeforeDispatch(a, "other-model")
+		if block == nil || SafeResponseHeaders(block).Get("Retry-After") != "368" {
+			t.Fatalf("HTTP %d: stale selection lost the upstream deadline: %v", status, block)
+		}
+		b, _ := m.GetByID(ids[1])
+		if err := m.accountFreezeBeforeDispatch(b, "other-model"); err != nil {
+			t.Fatalf("unaffected account was blocked: %v", err)
+		}
+	}
+}
