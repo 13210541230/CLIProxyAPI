@@ -58,7 +58,42 @@ type Filter struct {
 	SecuritySignal string
 }
 
+type WindowCount struct {
+	Succeeded int `json:"succeeded"`
+	Total     int `json:"total"`
+}
+
+func recentOutcomes(records []Record, now time.Time) map[int]WindowCount {
+	counts := make(map[int]WindowCount, 4)
+	for _, r := range records {
+		age := now.Sub(r.CreatedAt)
+		if age > time.Hour {
+			break
+		} // List orders records newest first.
+		if age < 0 {
+			continue
+		}
+		switch r.Outcome {
+		case "succeeded", "failed", "rejected", "canceled":
+		default:
+			continue
+		}
+		for _, minutes := range [...]int{5, 10, 30, 60} {
+			if age <= time.Duration(minutes)*time.Minute {
+				n := counts[minutes]
+				n.Total++
+				if r.Outcome == "succeeded" {
+					n.Succeeded++
+				}
+				counts[minutes] = n
+			}
+		}
+	}
+	return counts
+}
+
 type Page struct {
+	Recent   map[int]WindowCount
 	Records  []Record
 	Page     int
 	PageSize int
@@ -295,16 +330,17 @@ func (l *Log) List(ctx context.Context, filter Filter, page, pageSize int) (Page
 	if err != nil {
 		return Page{}, err
 	}
+	recent := recentOutcomes(all, time.Now())
 	total := len(all)
 	if offset >= total {
-		return Page{Records: []Record{}, Page: page, PageSize: pageSize, Total: total}, nil
+		return Page{Recent: recent, Records: []Record{}, Page: page, PageSize: pageSize, Total: total}, nil
 	}
 	end := offset + pageSize
 	if end > total {
 		end = total
 	}
 	records := append([]Record(nil), all[offset:end]...)
-	return Page{Records: records, Page: page, PageSize: pageSize, Total: total, HasNext: end < total}, nil
+	return Page{Recent: recent, Records: records, Page: page, PageSize: pageSize, Total: total, HasNext: end < total}, nil
 }
 
 func (l *Log) Cleanup(ctx context.Context, cutoff time.Time) (int64, error) {

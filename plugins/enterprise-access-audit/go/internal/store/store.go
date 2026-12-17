@@ -73,6 +73,7 @@ type AuditFilter struct {
 
 // AuditPage is a deterministic bounded page of audit records.
 type AuditPage struct {
+	Recent   map[int]auditlog.WindowCount
 	Records  []AuditRecord
 	Page     int
 	PageSize int

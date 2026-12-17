@@ -372,6 +372,7 @@ func (h *Handler) listAudit(ctx context.Context, query url.Values) ManagementRes
 		rows = append(rows, auditJSON(record, settings))
 	}
 	return jsonResponse(http.StatusOK, map[string]any{
+		"recent":     result.Recent,
 		"records":    rows,
 		"pagination": map[string]any{"page": result.Page, "page_size": result.PageSize, "total": result.Total, "has_next": result.HasNext},
 	})

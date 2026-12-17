@@ -172,7 +172,7 @@ func (s *Store) ListAudit(ctx context.Context, filter AuditFilter, page, pageSiz
 	if err != nil {
 		return AuditPage{}, err
 	}
-	pageResult := AuditPage{Records: make([]AuditRecord, 0, len(result.Records)), Page: result.Page, PageSize: result.PageSize, Total: result.Total, HasNext: result.HasNext}
+	pageResult := AuditPage{Recent: result.Recent, Records: make([]AuditRecord, 0, len(result.Records)), Page: result.Page, PageSize: result.PageSize, Total: result.Total, HasNext: result.HasNext}
 	for _, record := range result.Records {
 		pageResult.Records = append(pageResult.Records, fromAuditLogRecord(record))
 	}
