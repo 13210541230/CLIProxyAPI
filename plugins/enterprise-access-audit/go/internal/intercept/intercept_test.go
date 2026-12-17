@@ -149,6 +149,35 @@ func TestAuditTracksAccountsAndClientDeadline(t *testing.T) {
 	}
 }
 
+func TestToolContinuationAudit(t *testing.T) {
+	for outcome, status := range map[string]int{"succeeded": 200, "failed": 429, "canceled": 499} {
+		t.Run(outcome, func(t *testing.T) {
+			h, manager := newTestHandler(t)
+			ctx := context.Background()
+			req := Request{
+				RequestID: "continuation", SourceFormat: "openai-response", Model: "test",
+				Body:     []byte(`{"input":[{"role":"user","content":"earlier question"},{"type":"custom_tool_call_output","output":"private tool result"}]}`),
+				Metadata: map[string]any{RequestPathMetadataKey: "/v1/responses", KeyHashMetadataKey: "deadbeef"},
+			}
+			for _, account := range []string{"", "account@example.test"} {
+				req.UpstreamAccount = account
+				if _, err := h.Intercept(ctx, req); err != nil {
+					t.Fatal(err)
+				}
+			}
+			final := Completion{RequestID: req.RequestID, SourceFormat: req.SourceFormat, Metadata: req.Metadata, Model: req.Model, Outcome: outcome, StatusCode: status}
+			if err := h.Complete(ctx, final); err != nil {
+				t.Fatal(err)
+			}
+			record, err := readRecord(manager, req.RequestID)
+			if err != nil || record.TextAvailable || record.Text != "" || record.TextUnavailableReason != "no_new_user_turn" ||
+				record.Outcome != outcome || record.StatusCode != status || len(record.UpstreamAccounts) != 1 || record.UpstreamAccounts[0] != req.UpstreamAccount {
+				t.Fatalf("continuation record = %+v, error = %v", record, err)
+			}
+		})
+	}
+}
+
 func TestGlobalAuditDisabledSkipsRecordsButKeepsModelDeny(t *testing.T) {
 	handler, manager := newTestHandlerWithAudit(t, false)
 	setDeny(t, manager, "deadbeef", []string{"blocked"})
@@ -174,7 +203,7 @@ func TestGlobalAuditDisabledSkipsRecordsButKeepsModelDeny(t *testing.T) {
 	}
 }
 
-func TestAgentIterationWithoutNewUserTurnIsNotAudited(t *testing.T) {
+func TestAgentIterationWithoutNewUserTurnKeepsFailureMetadata(t *testing.T) {
 	handler, manager := newTestHandler(t)
 	metadata := map[string]any{RequestPathMetadataKey: "/v1/responses", KeyHashMetadataKey: "deadbeef"}
 	request := Request{
@@ -194,8 +223,9 @@ func TestAgentIterationWithoutNewUserTurnIsNotAudited(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readRecord(manager, request.RequestID); err == nil {
-		t.Fatal("agent iteration without a new user turn produced an audit record")
+	record, err := readRecord(manager, request.RequestID)
+	if err != nil || record.Text != "" || record.TextAvailable || record.TextUnavailableReason != "no_new_user_turn" || record.StatusCode != 500 || record.Outcome != "failed" {
+		t.Fatalf("iteration record = %+v, error = %v", record, err)
 	}
 }
 
@@ -262,12 +292,11 @@ func TestAdversarialExcludedTextIsNotPersisted(t *testing.T) {
 	handler, manager := newTestHandler(t)
 	tests := []struct {
 		name, source, path, body string
-		wantAudit                bool
 	}{
-		{"responses assistant", "openai-response", "/v1/responses", `{"input":[{"type":"input_text","role":"assistant","text":"assistant secret"}]}`, false},
-		{"responses missing role", "openai-response", "/v1/responses", `{"input":[{"type":"input_text","text":"missing role secret"}]}`, false},
-		{"chat missing type", "openai", "/v1/chat/completions", `{"messages":[{"role":"user","content":[{"text":"missing type secret"}]}]}`, true},
-		{"claude media text", "claude", "/v1/messages", `{"messages":[{"role":"user","content":[{"type":"image","text":"image secret"}]}]}`, true},
+		{"responses assistant", "openai-response", "/v1/responses", `{"input":[{"type":"input_text","role":"assistant","text":"assistant secret"}]}`},
+		{"responses missing role", "openai-response", "/v1/responses", `{"input":[{"type":"input_text","text":"missing role secret"}]}`},
+		{"chat missing type", "openai", "/v1/chat/completions", `{"messages":[{"role":"user","content":[{"text":"missing type secret"}]}]}`},
+		{"claude media text", "claude", "/v1/messages", `{"messages":[{"role":"user","content":[{"type":"image","text":"image secret"}]}]}`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -277,12 +306,6 @@ func TestAdversarialExcludedTextIsNotPersisted(t *testing.T) {
 				t.Fatal(err)
 			}
 			record, err := readRecord(manager, id)
-			if !test.wantAudit {
-				if err == nil {
-					t.Fatal("non-user request produced an audit record")
-				}
-				return
-			}
 			if err != nil {
 				t.Fatal(err)
 			}

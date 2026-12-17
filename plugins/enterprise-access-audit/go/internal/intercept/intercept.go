@@ -127,10 +127,6 @@ func (h *Handler) Intercept(ctx context.Context, req Request) (Response, error) 
 			h.markAuditSkipped(req.RequestID)
 			return nil
 		}
-		if text.TextUnavailableReason == "no_new_user_turn" {
-			h.markAuditSkipped(req.RequestID)
-			return nil
-		}
 		if !policy.AuditEnabled {
 			return nil
 		}
