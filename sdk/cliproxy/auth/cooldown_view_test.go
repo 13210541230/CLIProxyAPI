@@ -21,6 +21,10 @@ func TestCooldownSnapshotForAuthScopes(t *testing.T) {
 		want []string
 	}{
 		{name: "nil", want: []string{}},
+		{name: "protected account with model cooldown", auth: &Auth{
+			localRateLimitUntil: now.Add(5 * time.Minute),
+			ModelStates:         map[string]*ModelState{"a": modelState(time.Minute)},
+		}, want: []string{"credential:", "model:a"}},
 		{name: "empty", auth: &Auth{}, want: []string{}},
 		{name: "aggregate is not credential cooldown", auth: &Auth{
 			Unavailable: true, NextRetryAfter: now.Add(time.Minute),

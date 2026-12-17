@@ -1,0 +1,201 @@
+--- a/src/types/authFile.ts
++++ b/src/types/authFile.ts
+@@ -34,6 +34,8 @@
+   modified?: number;
+   success?: unknown;
+   failed?: unknown;
++  cooldowns?: { scope: string; retry_at: string; remaining_seconds: number }[] | null;
++  snapshotReceivedAt?: number;
+   recent_requests?: RecentRequestBucket[];
+   recentRequests?: RecentRequestBucket[];
+   [key: string]: unknown;
+--- a/src/pages/QuotaPage.tsx
++++ b/src/pages/QuotaPage.tsx
+@@ -60,7 +60,10 @@
+     setError('');
+     try {
+       const data = await authFilesApi.list();
+-      setFiles(data?.files || []);
++      const received = Date.now();
++      const updated = (data?.files || []).map(file => ({ ...file, snapshotReceivedAt: received }));
++      setFiles(updated);
++      return updated;
+     } catch (err: unknown) {
+       const errorMessage = err instanceof Error ? err.message : t('notification.refresh_failed');
+       setError(errorMessage);
+@@ -163,6 +166,7 @@
+       </div>
+ 
+       <CodexModelTraceSection
++        refreshFiles={loadFiles}
+         files={files}
+         loading={loading}
+         disabled={disableControls}
+--- a/src/components/quota/CodexModelTraceSection.tsx
++++ b/src/components/quota/CodexModelTraceSection.tsx
+@@ -18,6 +18,7 @@
+ type Snapshot = { scope: Scope; data?: ModelTraceState; error?: string; unsupported?: boolean };
+ type DialogData = { file: AuthFileItem; models?: ModelTraceModel[]; model?: string; record?: ModelTraceRecord; loading: boolean; error?: string };
+ interface Props {
++  refreshFiles?: () => Promise<AuthFileItem[] | undefined>;
+   files: AuthFileItem[];
+   loading: boolean;
+   disabled: boolean;
+@@ -27,7 +28,7 @@
+ const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
+ const formatTime = (value: string) => new Date(value).toLocaleString();
+ 
+-export function CodexModelTraceSection({ files, loading, disabled, searchQuery, sortMode }: Props) {
++export function CodexModelTraceSection({ files, loading, disabled, searchQuery, sortMode, refreshFiles }: Props) {
+   const { t } = useTranslation();
+   const apiBase = useAuthStore((state) => state.apiBase);
+   const managementKey = useAuthStore((state) => state.managementKey);
+@@ -223,7 +224,7 @@
+   );
+ 
+   return <>
+-    <QuotaSection config={CODEX_CONFIG} files={files} loading={loading} disabled={disabled} searchQuery={searchQuery} sortMode={sortMode}
++    <QuotaSection refreshFiles={refreshFiles} config={CODEX_CONFIG} files={files} loading={loading} disabled={disabled} searchQuery={searchQuery} sortMode={sortMode}
+       renderCardStatus={(file) => {
+         const authIndex = modelTraceAuthIndex(file);
+         const state = states[authIndex];
+--- a/src/components/quota/QuotaSection.tsx
++++ b/src/components/quota/QuotaSection.tsx
+@@ -109,6 +109,7 @@
+   disabled: boolean;
+   searchQuery?: string;
+   sortMode?: QuotaSortMode;
++  refreshFiles?: () => Promise<AuthFileItem[] | undefined>;
+   renderCardStatus?: (file: AuthFileItem) => ReactNode;
+ }
+ 
+@@ -119,6 +120,7 @@
+   disabled,
+   searchQuery = '',
+   sortMode = 'default',
++  refreshFiles,
+   renderCardStatus
+ }: QuotaSectionProps<TState, TData>) {
+   const { t } = useTranslation();
+@@ -238,10 +240,15 @@
+   const pendingQuotaRefreshRef = useRef(false);
+   const prevFilesLoadingRef = useRef(loading);
+ 
+-  const handleRefresh = useCallback(() => {
++  const handleRefresh = useCallback(async () => {
++    if (refreshFiles) {
++      const fresh = await refreshFiles();
++      if (fresh) await loadQuota(fresh.filter(config.filterFn), 'all', setLoading);
++      return;
++    }
+     pendingQuotaRefreshRef.current = true;
+     void triggerHeaderRefresh();
+-  }, []);
++  }, [refreshFiles, loadQuota, config, setLoading]);
+ 
+   useEffect(() => {
+     const wasLoading = prevFilesLoadingRef.current;
+--- a/src/components/quota/QuotaCard.tsx
++++ b/src/components/quota/QuotaCard.tsx
+@@ -3,12 +3,40 @@
+  */
+ 
+ import { useTranslation } from 'react-i18next';
+-import type { ReactElement, ReactNode } from 'react';
++import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
+ import type { TFunction } from 'i18next';
+ import type { AuthFileItem, ResolvedTheme, ThemeColors } from '@/types';
+ import { sumRecentRequests } from '@/utils/recentRequests';
+ import { TYPE_COLORS } from '@/utils/quota';
+ import styles from '@/pages/QuotaPage.module.scss';
++
++function AccountFreeze({ item }: { item: AuthFileItem }) {
++  const { t } = useTranslation();
++  const [now, setNow] = useState(Date.now);
++  const entry = item.cooldowns?.find(value => value.scope === 'credential');
++  const until = entry && item.snapshotReceivedAt !== undefined
++    ? item.snapshotReceivedAt + entry.remaining_seconds * 1000
++    : 0;
++  useEffect(() => {
++    setNow(Date.now());
++    if (until <= Date.now()) return;
++    const timer = setInterval(() => {
++      const current = Date.now();
++      setNow(current);
++      if (current >= until) clearInterval(timer);
++    }, 1000);
++    return () => clearInterval(timer);
++  }, [until]);
++  const seconds = Math.max(0, Math.ceil((until - now) / 1000));
++  if (!Array.isArray(item.cooldowns)) return <div>{t('quota_management.freeze_unknown')}</div>;
++  if (!entry) return <div>{t('quota_management.freeze_none')}</div>;
++  if (!seconds) return <div>{t('quota_management.freeze_elapsed')}</div>;
++  return <div style={{ color: 'var(--warning-color, #ae6500)' }}>
++    {t('quota_management.freeze_active', {
++      seconds, time: new Date(entry.retry_at).toLocaleTimeString(),
++    })}
++  </div>;
++}
+ 
+ type QuotaStatus = 'idle' | 'loading' | 'success' | 'error';
+ 
+@@ -170,6 +198,7 @@
+           {rate === null ? '\u2014' : `${(rate * 100).toFixed(2)}% (${recent.success}/${total})`}
+         </div>
+       )}
++      {displayType.toLowerCase() === 'codex' && <AccountFreeze item={item} />}
+       {statusContent}
+       <div className={styles.quotaSection}>
+         {quotaStatus === 'loading' ? (
+--- a/src/i18n/locales/en.json
++++ b/src/i18n/locales/en.json
+@@ -2315,6 +2315,10 @@
+     "method_not_allowed": "This operation is not supported by the current endpoint."
+   },
+   "quota_management": {
++    "freeze_unknown": "Account freeze status unknown",
++    "freeze_none": "Account not frozen",
++    "freeze_elapsed": "Freeze period elapsed · refresh to confirm",
++    "freeze_active": "Account frozen · {{seconds}}s remaining · until {{time}}",
+     "title": "Quota Management",
+     "workspace_label": "Quota workspace",
+     "credential_files": "Credential files",
+--- a/src/i18n/locales/zh-CN.json
++++ b/src/i18n/locales/zh-CN.json
+@@ -2337,6 +2337,10 @@
+     "method_not_allowed": "当前接口不支持该操作。"
+   },
+   "quota_management": {
++    "freeze_unknown": "账号冻结状态未知",
++    "freeze_none": "账号未冻结",
++    "freeze_elapsed": "冻结时间已到，请刷新确认",
++    "freeze_active": "账号冻结中 · 剩余 {{seconds}} 秒 · 预计 {{time}} 解冻",
+     "title": "配额管理",
+     "workspace_label": "配额工作台",
+     "credential_files": "凭据文件",
+--- a/src/i18n/locales/zh-TW.json
++++ b/src/i18n/locales/zh-TW.json
+@@ -2134,6 +2134,10 @@
+     "method_not_allowed": "目前介面不支援該操作。"
+   },
+   "quota_management": {
++    "freeze_unknown": "帳號凍結狀態未知",
++    "freeze_none": "帳號未凍結",
++    "freeze_elapsed": "凍結時間已到，請重新整理確認",
++    "freeze_active": "帳號凍結中 · 剩餘 {{seconds}} 秒 · 預計 {{time}} 解凍",
+     "workspace_label": "配額工作台",
+     "credential_files": "憑證檔案",
+     "credential_files_desc": "可檢查 OAuth 狀態",
+--- a/src/i18n/locales/ru.json
++++ b/src/i18n/locales/ru.json
+@@ -2105,6 +2105,10 @@
+     "method_not_allowed": "Эта операция не поддерживается текущим endpoint."
+   },
+   "quota_management": {
++    "freeze_unknown": "Состояние блокировки аккаунта неизвестно",
++    "freeze_none": "Аккаунт не заблокирован",
++    "freeze_elapsed": "Срок блокировки истёк · обновите данные",
++    "freeze_active": "Аккаунт заблокирован · осталось {{seconds}} с · до {{time}}",
+     "title": "Управление квотами",
+     "workspace_label": "Рабочая область квот",
+     "credential_files": "Файлы учётных данных",

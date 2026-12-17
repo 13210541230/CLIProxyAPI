@@ -37,6 +37,14 @@ func CooldownSnapshotForAuth(auth *Auth, now time.Time) []CooldownView {
 		}
 	}
 
+	// The protected Codex admission deadline applies to every model, even
+	// when the last result or remaining model state describes another error.
+	if until := auth.localRateLimitUntil; until.After(now) && (len(views) == 0 || until.After(views[0].RetryAt)) {
+		view := newCooldownView("credential", "", until, now, QuotaState{}, "", nil)
+		view.Reason = "account_protection"
+		views = []CooldownView{view}
+	}
+
 	// Sorting source keys makes ties deterministic after selector precedence.
 	keys := make([]string, 0, len(auth.ModelStates))
 	for key := range auth.ModelStates {
