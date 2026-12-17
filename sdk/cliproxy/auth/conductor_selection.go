@@ -1163,6 +1163,8 @@ func (m *Manager) poolCooldownDeadline(ctx context.Context, scope []string, mode
 	var earliest time.Time
 	pinned := pinnedAuthIDFromMetadata(opts.Metadata)
 	eligibility := authSelectionEligibilityForRequest(ctx, opts)
+	// Already-attempted accounts still contribute their confirmed recovery deadlines.
+	eligibility.retryHintExcluded = nil
 	for _, id := range scope {
 		if pinned != "" && pinned != id {
 			return time.Time{}
