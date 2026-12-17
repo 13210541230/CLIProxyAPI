@@ -961,6 +961,8 @@ func (m *Manager) MarkResult(ctx context.Context, result Result) {
 	// A 401 condemns the access token, except one a -and-cooldown rule matched: that only cools the credential.
 	rejectsToken := !result.Success && (result.Error == nil || result.Error.Code != ErrorCodeForceCooldown) && !shouldSkipCredentialCooldown(result.Error) && (statusCodeFromResult(result.Error) == http.StatusUnauthorized || isUnauthorizedError(result.Error))
 
+	cfgForCooldown := m.runtimeConfigSnapshot()
+	protectedCooldown := cfgForCooldown != nil && cfgForCooldown.CodexAccountProtection
 	releaseMutation := m.lockAuthMutation(result.AuthID)
 	defer releaseMutation()
 	m.mu.Lock()
@@ -1206,7 +1208,7 @@ func (m *Manager) MarkResult(ctx context.Context, result Result) {
 							if !disableCooling {
 								if result.RetryAfter != nil {
 									cooldown := *result.RetryAfter
-									if cooldown < minQuotaCooldownFloor {
+									if cooldown < minQuotaCooldownFloor && !(codexOAuth && protectedCooldown) {
 										cooldown = minQuotaCooldownFloor
 									}
 									next = now.Add(cooldown).Round(0)

@@ -126,17 +126,11 @@ func (m *Manager) CodexAccountProtectionEnabled(providers []string) bool {
 }
 
 // A scheduler-only marker permits a single primary-pool substitute after a real upstream failure.
-func (m *Manager) setPoolRetrySource(opts cliproxyexecutor.Options, providers []string, req cliproxyexecutor.Request, attempted map[string]struct{}, err error) {
+func (m *Manager) setPoolRetrySource(opts cliproxyexecutor.Options, providers []string, req cliproxyexecutor.Request, sourceID string, err error) {
 	const key = "pool_retry_source_auth"
 	delete(opts.Metadata, key)
-	if len(attempted) != 1 || !hasUpstreamExecutionAttempt(err) || !m.CodexAccountProtectionEnabled(providers) ||
-		pinnedAuthIDFromMetadata(opts.Metadata) != "" || isRequestInvalidError(err) || isApplyPatchToolArgumentFault(err) ||
-		isRequestTerminatedError(err) || isRequestStopError(err) || cliproxyexecutor.IsUpstreamWebsocketTurnError(err) {
-		return
-	}
-	switch statusCodeFromError(err) {
-	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable:
-	default:
+	delete(opts.Metadata, "pool_account_switch_allowed")
+	if !m.CodexAccountProtectionEnabled(providers) || pinnedAuthIDFromMetadata(opts.Metadata) != "" {
 		return
 	}
 	for _, body := range [][]byte{opts.OriginalRequest, req.Payload} {
@@ -144,10 +138,17 @@ func (m *Manager) setPoolRetrySource(opts cliproxyexecutor.Options, providers []
 			return
 		}
 	}
-	for id := range attempted {
-		if m.isCodexOAuth(id) {
-			opts.Metadata[key] = id
-		}
+	opts.Metadata["pool_account_switch_allowed"] = true
+	if sourceID == "" || !hasUpstreamExecutionAttempt(err) || isRequestInvalidError(err) || isApplyPatchToolArgumentFault(err) || isRequestTerminatedError(err) || isRequestStopError(err) || cliproxyexecutor.IsUpstreamWebsocketTurnError(err) {
+		return
+	}
+	switch statusCodeFromError(err) {
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable:
+	default:
+		return
+	}
+	if m.isCodexOAuth(sourceID) {
+		opts.Metadata[key] = sourceID
 	}
 }
 
@@ -159,11 +160,26 @@ type poolCooldownRejection struct {
 func (e *poolCooldownRejection) Error() string { return e.cause.Error() }
 func (e *poolCooldownRejection) Unwrap() error { return e.cause }
 
-func protectedCooldownError(ctx context.Context, err error, model string) error {
-	if isRequestTerminatedError(err) || isRequestStopError(err) {
+func (m *Manager) protectedCooldownError(ctx context.Context, err error, model string, opts cliproxyexecutor.Options) error {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || isRequestInvalidError(err) || isRequestTerminatedError(err) || isRequestStopError(err) {
 		return err
 	}
-	// Advertise a new scheduler check while preserving the account recovery state.
+	now := time.Now()
+	var rejected *poolCooldownRejection
+	deadline := time.Time{}
+	if errors.As(err, &rejected) {
+		deadline = rejected.deadline
+	}
+	accounts := transientScope(ctx).selectedPoolAccounts()
+	if len(accounts) > 0 {
+		deadline = m.poolCooldownDeadline(ctx, accounts, model, opts)
+	}
+	if deadline.After(now) {
+		cooldown := newModelCooldownError(model, "codex", deadline.Sub(now))
+		cooldown.retryAt = deadline
+		cooldown.poolScoped = true
+		return cooldown
+	}
 	switch local := err.(type) {
 	case *authUnavailableError:
 		copy := *local
@@ -174,18 +190,10 @@ func protectedCooldownError(ctx context.Context, err error, model string) error 
 		copy.clientRetryAt = time.Now().Add(clientRetryInterval)
 		return &copy
 	}
-	var rejected *poolCooldownRejection
-	if errors.As(err, &rejected) && rejected.deadline.After(time.Now()) {
-		cooldown := newClientModelCooldownErrorWithCause(model, "codex", time.Until(rejected.deadline), nil)
-		cooldown.retryAt = rejected.deadline
-		cooldown.poolScoped = true
-		return cooldown
-	}
 	var hint *codexRetryAfterHintError
-	if !errors.As(err, &hint) || isRequestTerminatedError(err) || isRequestStopError(err) {
+	if !errors.As(err, &hint) {
 		return err
 	}
-	now := time.Now()
 	var first time.Time
 	for _, until := range transientScope(ctx).activeHintExclusions(now) {
 		if first.IsZero() || until.Before(first) {
@@ -193,7 +201,10 @@ func protectedCooldownError(ctx context.Context, err error, model string) error 
 		}
 	}
 	if first.After(now) {
-		return newClientModelCooldownErrorWithCause(model, "codex", first.Sub(now), nil)
+		if len(accounts) > 0 { // At least one pool member has no confirmed cooldown.
+			return newModelCooldownError(model, "codex", time.Second)
+		}
+		return newModelCooldownError(model, "codex", min(time.Second, first.Sub(now)))
 	}
 	return err
 }
@@ -321,7 +332,7 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 		lastErr = preferredExecutionAttemptError(lastErr, preferredUpstreamErr)
 		lastErr = unwrapExecutionBoundaryError(lastErr)
 		if protected {
-			lastErr = protectedCooldownError(ctx, lastErr, retryModel)
+			lastErr = m.protectedCooldownError(ctx, lastErr, retryModel, opts)
 		}
 		lastErr = m.normalizeSessionAffinityNeverTerminalError(lastErr, normalized, retryModel, opts)
 		if hasAntigravityProvider(normalized) && shouldAttemptAntigravityCreditsFallback(m, lastErr, normalized) {
@@ -414,7 +425,7 @@ func (m *Manager) ExecuteCount(ctx context.Context, providers []string, req clip
 		lastErr = preferredExecutionAttemptError(lastErr, preferredUpstreamErr)
 		lastErr = unwrapExecutionBoundaryError(lastErr)
 		if protected {
-			lastErr = protectedCooldownError(ctx, lastErr, retryModel)
+			lastErr = m.protectedCooldownError(ctx, lastErr, retryModel, opts)
 		}
 		lastErr = m.normalizeSessionAffinityNeverTerminalError(lastErr, normalized, retryModel, opts)
 		return cliproxyexecutor.Response{}, lastErr
@@ -527,7 +538,7 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 		}
 		lastErr = unwrapExecutionBoundaryError(lastErr)
 		if protected {
-			lastErr = protectedCooldownError(ctx, lastErr, retryModel)
+			lastErr = m.protectedCooldownError(ctx, lastErr, retryModel, opts)
 		}
 		lastErr = m.normalizeSessionAffinityNeverTerminalError(lastErr, normalized, retryModel, opts)
 		if hasAntigravityProvider(normalized) && shouldAttemptAntigravityCreditsFallback(m, lastErr, normalized) {
@@ -771,18 +782,24 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 		}
 	}
 	attempted := make(map[string]struct{})
+	var lastAuthID string
 	var lastErr error
 	var upstreamErr error
 	for {
-		if maxRetryCredentials > 0 && len(attempted) >= maxRetryCredentials {
+		opts.Metadata = cloneRequestMetadata(opts.Metadata)
+		pickOpts := opts
+		m.setPoolRetrySource(pickOpts, providers, req, lastAuthID, lastErr)
+		limit := maxRetryCredentials
+		if lastAuthID != "" && pickOpts.Metadata["pool_retry_source_auth"] == lastAuthID && limit != 1 {
+			limit = max(limit, len(transientScope(ctx).selectedPoolAccounts()))
+		}
+		if limit > 0 && len(attempted) >= limit {
 			if lastErr != nil {
 				return cliproxyexecutor.Response{}, preferredExecutionAttemptError(lastErr, upstreamErr)
 			}
 			return cliproxyexecutor.Response{}, &Error{Code: "auth_not_found", Message: "no auth available"}
 		}
-		opts.Metadata = cloneRequestMetadata(opts.Metadata)
-		pickOpts := opts
-		m.setPoolRetrySource(pickOpts, providers, req, attempted, lastErr)
+
 		if homeMode {
 			pickOpts = withHomeRetryRound(pickOpts, retryRound)
 			pickOpts = withHomeAuthCount(pickOpts, homeAuthCount)
@@ -815,6 +832,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 			continue
 		}
 		attempted[auth.ID] = struct{}{}
+		lastAuthID = auth.ID
 		var errPrepare error
 		auth, errPrepare = m.prepareRequestAuth(execCtx, executor, auth)
 		if errPrepare != nil {
@@ -1070,18 +1088,24 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 		}
 	}
 	attempted := make(map[string]struct{})
+	var lastAuthID string
 	var lastErr error
 	var upstreamErr error
 	for {
-		if maxRetryCredentials > 0 && len(attempted) >= maxRetryCredentials {
+		opts.Metadata = cloneRequestMetadata(opts.Metadata)
+		pickOpts := opts
+		m.setPoolRetrySource(pickOpts, providers, req, lastAuthID, lastErr)
+		limit := maxRetryCredentials
+		if lastAuthID != "" && pickOpts.Metadata["pool_retry_source_auth"] == lastAuthID && limit != 1 {
+			limit = max(limit, len(transientScope(ctx).selectedPoolAccounts()))
+		}
+		if limit > 0 && len(attempted) >= limit {
 			if lastErr != nil {
 				return cliproxyexecutor.Response{}, preferredExecutionAttemptError(lastErr, upstreamErr)
 			}
 			return cliproxyexecutor.Response{}, &Error{Code: "auth_not_found", Message: "no auth available"}
 		}
-		opts.Metadata = cloneRequestMetadata(opts.Metadata)
-		pickOpts := opts
-		m.setPoolRetrySource(pickOpts, providers, req, attempted, lastErr)
+
 		if homeMode {
 			pickOpts = withHomeRetryRound(pickOpts, retryRound)
 			pickOpts = withHomeAuthCount(pickOpts, homeAuthCount)
@@ -1114,6 +1138,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 			continue
 		}
 		attempted[auth.ID] = struct{}{}
+		lastAuthID = auth.ID
 		var errPrepare error
 		auth, errPrepare = m.prepareRequestAuth(execCtx, executor, auth)
 		if errPrepare != nil {
@@ -1371,12 +1396,20 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 	lastHomeAuthID := ""
 	homeSameAuthRetryPending := false
 	attempted := make(map[string]struct{})
+	var lastAuthID string
 	var lastErr error
 	var upstreamErr error
 	var roundTiming homeRetryRoundTiming
 	for {
 		allowSameAuthRetry := homeMode && homeSameAuthRetryPending && lastHomeAuthID != "" && homeSameAuthRetries[lastHomeAuthID] == 0
-		if maxRetryCredentials > 0 && len(attempted) >= maxRetryCredentials && !allowSameAuthRetry {
+		opts.Metadata = cloneRequestMetadata(opts.Metadata)
+		pickOpts := opts
+		m.setPoolRetrySource(pickOpts, providers, req, lastAuthID, lastErr)
+		limit := maxRetryCredentials
+		if lastAuthID != "" && pickOpts.Metadata["pool_retry_source_auth"] == lastAuthID && limit != 1 {
+			limit = max(limit, len(transientScope(ctx).selectedPoolAccounts()))
+		}
+		if limit > 0 && len(attempted) >= limit && !allowSameAuthRetry {
 			if lastErr != nil {
 				preferredErr := preferredExecutionAttemptError(lastErr, upstreamErr)
 				if homeMode {
@@ -1386,9 +1419,7 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 			}
 			return nil, &Error{Code: "auth_not_found", Message: "no auth available"}
 		}
-		opts.Metadata = cloneRequestMetadata(opts.Metadata)
-		pickOpts := opts
-		m.setPoolRetrySource(pickOpts, providers, req, attempted, lastErr)
+
 		if homeMode {
 			pickOpts = withHomeRetryRound(pickOpts, retryRound)
 			pickOpts = withHomeAuthCount(pickOpts, homeAuthCount)
@@ -1530,6 +1561,7 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 			continue
 		}
 		attempted[auth.ID] = struct{}{}
+		lastAuthID = auth.ID
 		var errPrepare error
 		if selection != nil {
 			auth, errPrepare = m.prepareHomeRequestAuth(execCtx, executor, selection)

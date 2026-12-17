@@ -1002,9 +1002,9 @@ func TestCodexRouteRateLimitLocalDeadline(t *testing.T) {
 	a := &Auth{ID: "route-test", Provider: "codex", Attributes: map[string]string{AttributeAuthKind: AuthKindOAuth}}
 	err := issue7017TransientError{msg: `{"error":{"code":"route_rate_limit_exceeded"}}`}
 	hinted := m.withCodexRetryAfterHint(ctx, err, "codex", a)
-	clientErr := protectedCooldownError(ctx, hinted, "test-model")
-	if got := SafeResponseHeaders(clientErr).Get("Retry-After"); got != "5" {
-		t.Fatalf("route cooldown header = %q, want 5", got)
+	clientErr := m.protectedCooldownError(ctx, hinted, "test-model", cliproxyexecutor.Options{})
+	if got := SafeResponseHeaders(clientErr).Get("Retry-After"); got != "1" {
+		t.Fatalf("route cooldown header = %q, want 1", got)
 	}
 	turn := issue7017TransientError{msg: issue7017TurnBody()}
 	if got := m.withCodexRetryAfterHint(ctx, turn, "codex", a); got != turn {
@@ -1053,7 +1053,7 @@ func TestProtectedPoolCooldownResponse(t *testing.T) {
 				}
 				return
 			}
-			if !errors.As(err, &cooldown) || !cooldown.retryAt.Equal(tc.want) || cooldown.Headers().Get("Retry-After") != "5" || time.Until(cooldown.RetryDeadline()) > 5*time.Second {
+			if !errors.As(err, &cooldown) || !cooldown.RetryDeadline().Equal(tc.want) || cooldown.Headers().Get("Retry-After") == "" {
 				t.Fatalf("want pool cooldown until %s, got %v", tc.want, err)
 			}
 		})
@@ -1067,7 +1067,7 @@ func TestProtectedPoolRetryAfterUpstreamFailure(t *testing.T) {
 			cfg := &config.Config{}
 			cfg.CodexAccountProtection = true
 			m.SetConfig(cfg)
-			ids := registerOverloadAuths(t, m, 2)
+			ids := registerOverloadAuths(t, m, 4)
 			for _, id := range ids {
 				a, _ := m.GetByID(id)
 				a.Attributes[AttributeAuthKind] = AuthKindOAuth
@@ -1077,19 +1077,19 @@ func TestProtectedPoolRetryAfterUpstreamFailure(t *testing.T) {
 			}
 			picks := 0
 			m.SetPluginScheduler(&exclusiveTransientTestScheduler{&fakePluginScheduler{handled: true, pick: func(_ context.Context, req pluginapi.SchedulerPickRequest) (pluginapi.SchedulerPickResponse, bool, error) {
-				id := ids[0]
+				id := ids[picks]
 				if picks > 0 {
-					if req.Options.Metadata["pool_retry_source_auth"] != id {
+					if req.Options.Metadata["pool_retry_source_auth"] != ids[picks-1] {
 						t.Fatalf("%d second pick missing source", status)
 					}
-					id = ids[1]
+
 				}
 				picks++
-				return pluginapi.SchedulerPickResponse{Handled: true, AuthID: id}, true, nil
+				return pluginapi.SchedulerPickResponse{Handled: true, AuthID: id, CooldownScope: ids}, true, nil
 			}}})
 			failure := func(ctx context.Context, auth *Auth) error {
 				cliproxyexecutor.MarkUpstreamAttempt(ctx)
-				if auth.ID == ids[0] {
+				if auth.ID != ids[3] {
 					return customStatusError{code: status, msg: "upstream unavailable"}
 				}
 				return nil
@@ -1124,14 +1124,14 @@ func TestProtectedPoolRetryAfterUpstreamFailure(t *testing.T) {
 					_, err = m.Execute(context.Background(), []string{"codex"}, req, opts)
 				}
 			}
-			if err != nil || picks != 2 {
+			if err != nil || picks != 4 {
 				t.Fatalf("%d: picks=%d err=%v", status, picks, err)
 			}
 		}
 	}
 }
 
-func TestProtected429FreezesAllModelsOnlyWithoutHint(t *testing.T) {
+func TestProtected429FreezesAccountUntilHintOrOneSecond(t *testing.T) {
 	for _, tc := range []struct {
 		name, body  string
 		hint        string
@@ -1140,8 +1140,8 @@ func TestProtected429FreezesAllModelsOnlyWithoutHint(t *testing.T) {
 	}{
 		{"plain", "Too Many Requests", "", 1, true},
 		{"generic", `{"error":{"code":"rate_limit_exceeded"}}`, "", 1, true},
-		{"explicit", `{"error":{"code":"rate_limit_exceeded"}}`, "27", 27, false},
-		{"quota", `{"error":{"type":"usage_limit_reached"}}`, "", 0, false},
+		{"explicit", `{"error":{"code":"rate_limit_exceeded"}}`, "27", 27, true},
+		{"quota", `{"error":{"type":"usage_limit_reached"}}`, "", 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := NewManager(nil, nil, nil)
@@ -1189,11 +1189,58 @@ func TestProtected429FreezesAllModelsOnlyWithoutHint(t *testing.T) {
 func TestProtectedUnavailableClientRetry(t *testing.T) {
 	now := time.Now()
 	original := newAuthUnavailableErrorWithCause(now.Add(306*time.Second), now, &Error{HTTPStatus: 502, Message: "server_is_overloaded"})
-	shown := protectedCooldownError(context.Background(), original, "model")
+	shown := NewManager(nil, nil, nil).protectedCooldownError(context.Background(), original, "model", cliproxyexecutor.Options{})
 	if got := SafeResponseHeaders(shown).Get("Retry-After"); got != "5" {
 		t.Fatalf("client retry %s", got)
 	}
 	if got := SafeResponseHeaders(original).Get("Retry-After"); got != "306" {
 		t.Fatalf("original deadline changed: %s", got)
+	}
+}
+
+func TestProtectedPoolReturnsShortestAccountFreeze(t *testing.T) {
+	m := NewManager(nil, nil, nil)
+	cfg := &config.Config{}
+	cfg.CodexAccountProtection = true
+	m.SetConfig(cfg)
+	ids := registerOverloadAuths(t, m, 3)
+	ctx := context.Background()
+	for _, id := range ids {
+		a, _ := m.GetByID(id)
+		a.Attributes[AttributeAuthKind] = AuthKindOAuth
+		if _, err := m.Update(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	picks := 0
+	m.SetPluginScheduler(&exclusiveTransientTestScheduler{&fakePluginScheduler{handled: true, pick: func(_ context.Context, r pluginapi.SchedulerPickRequest) (pluginapi.SchedulerPickResponse, bool, error) {
+		if picks >= len(ids) {
+			t.Fatal("extra pick")
+		}
+		id := ids[picks]
+		picks++
+		return pluginapi.SchedulerPickResponse{Handled: true, AuthID: id, CooldownScope: ids}, true, nil
+	}}})
+	m.RegisterExecutor(&mockCustomErrorExecutor{identifier: "codex", executeFn: func(ctx context.Context, a *Auth, _ cliproxyexecutor.Request, _ cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+		cliproxyexecutor.MarkUpstreamAttempt(ctx)
+		if a.ID == ids[0] {
+			internallogging.SetResponseHeaders(ctx, http.Header{"Retry-After": {"349"}})
+		}
+		if a.ID == ids[1] {
+			internallogging.SetResponseHeaders(ctx, http.Header{"Retry-After": {"30"}})
+		}
+		return cliproxyexecutor.Response{}, customStatusError{code: 429, msg: "Too Many Requests"}
+	}})
+	_, err := m.Execute(ctx, []string{"codex"}, cliproxyexecutor.Request{Model: "gpt-5.6-terra"}, cliproxyexecutor.Options{})
+	if got := SafeResponseHeaders(err).Get("Retry-After"); picks != 3 || got != "1" {
+		t.Fatalf("picks=%d retry=%q error=%v", picks, got, err)
+	}
+	for i, sec := range []int{349, 30, 1} {
+		a, _ := m.GetByID(ids[i])
+		left := time.Until(a.localRateLimitUntil)
+		want := time.Duration(sec) * time.Second
+		if left > want || left < want-time.Second {
+			t.Fatalf("account %d remaining %v", i, left)
+		}
 	}
 }

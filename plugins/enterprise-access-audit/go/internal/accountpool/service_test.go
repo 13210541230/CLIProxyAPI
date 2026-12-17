@@ -476,6 +476,12 @@ func TestPoolRetryUsesSparePrimaryWithoutMovingSession(t *testing.T) {
 	if got := svc.Pick(req); got.AuthID != "a" {
 		t.Fatalf("original: %+v", got)
 	}
+	req.Options.Metadata["pool_frozen_accounts"] = map[string]any{"a": true}
+	req.Candidates = []schedulerAuthCandidate{oauthCandidate("c", 10), oauthCandidate("b", 0)}
+	if got := svc.Pick(req); got.AuthID != "b" {
+		t.Fatalf("fresh request with frozen binding: %+v", got)
+	}
+	delete(req.Options.Metadata, "pool_frozen_accounts")
 	req.Options.Metadata["pool_retry_source_auth"] = "a"
 	req.Candidates = []schedulerAuthCandidate{oauthCandidate("c", 10), oauthCandidate("a", 0), oauthCandidate("b", 0)}
 	if got := svc.Pick(req); got.AuthID != "b" {

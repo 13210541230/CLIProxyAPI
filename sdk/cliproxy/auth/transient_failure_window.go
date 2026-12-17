@@ -155,11 +155,12 @@ type transientPendingResult struct {
 }
 
 type transientRequestScope struct {
-	mu        sync.Mutex
-	pending   map[transientRequestKey]transientPendingResult
-	hints     map[string]time.Time
-	finished  bool
-	streaming bool
+	poolAccounts []string
+	mu           sync.Mutex
+	pending      map[transientRequestKey]transientPendingResult
+	hints        map[string]time.Time
+	finished     bool
+	streaming    bool
 }
 
 type transientRequestScopeKey struct{}
@@ -176,6 +177,24 @@ func transientScope(ctx context.Context) *transientRequestScope {
 	}
 	scope, _ := ctx.Value(transientRequestScopeKey{}).(*transientRequestScope)
 	return scope
+}
+
+func (s *transientRequestScope) rememberPoolAccounts(ids []string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.poolAccounts = append([]string(nil), ids...)
+}
+
+func (s *transientRequestScope) selectedPoolAccounts() []string {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.poolAccounts
 }
 
 func transientKey(result Result) transientRequestKey {
@@ -345,28 +364,6 @@ type codexTemporaryLimit struct{ error }
 func (e codexTemporaryLimit) Unwrap() error            { return e.error }
 func (codexTemporaryLimit) IsTransientRateLimit() bool { return true }
 
-func ordinaryCodexRateLimit(err error) bool {
-	if statusCodeFromError(err) != http.StatusTooManyRequests || isCredentialScopedError(err) || isRequestInvalidError(err) {
-		return false
-	}
-	body := err.Error()
-	for _, path := range []string{"error.code", "error.type", "code", "type", "body.error.code", "body.error.type"} {
-		switch strings.ToLower(ojson.Get(body, path).String()) {
-		case "", "rate_limit_exceeded", "rate_limit_error", "too_many_requests":
-		default:
-			return false
-		}
-	}
-	// Legacy gateways may return a plain quota or billing explanation without a code.
-	lower := strings.ToLower(body)
-	for _, word := range []string{"quota", "usage limit", "usage_limit", "billing", "subscription", "balance", "exhausted"} {
-		if strings.Contains(lower, word) {
-			return false
-		}
-	}
-	return true
-}
-
 // withCodexRetryAfterHint preserves an HTTP response hint across attempt
 // contexts so that all retry layers respect the same upstream deadline.
 func (m *Manager) withCodexRetryAfterHint(ctx context.Context, err error, provider string, auth *Auth) error {
@@ -374,10 +371,11 @@ func (m *Manager) withCodexRetryAfterHint(ctx context.Context, err error, provid
 		return err
 	}
 	cfg := m.runtimeConfigSnapshot()
-	if cfg != nil && cfg.CodexAccountProtection && !isTransientRateLimitError(err) && ordinaryCodexRateLimit(err) {
+	protectedRateLimit := cfg != nil && cfg.CodexAccountProtection && statusCodeFromError(err) == http.StatusTooManyRequests && !isRequestTerminatedError(err) && !isRequestStopError(err)
+	if protectedRateLimit && !isTransientRateLimitError(err) && !isCredentialScopedError(err) {
 		err = codexTemporaryLimit{err}
 	}
-	if !isCodexRetryHintApplicable(err) {
+	if !protectedRateLimit && !isCodexRetryHintApplicable(err) {
 		return err
 	}
 	retryAfter := retryAfterFromErrorForAuth(err, provider, auth)
@@ -385,8 +383,8 @@ func (m *Manager) withCodexRetryAfterHint(ctx context.Context, err error, provid
 		retryAfter = codexRetryAfter(ctx)
 	}
 	rerr := resultErrorFromError(err)
-	protectedRateLimit := cfg != nil && cfg.CodexAccountProtection && isTransientRateLimitResultError(rerr)
-	localFreeze := retryAfter == nil && protectedRateLimit && !m.cooldownDisabledForAuth(auth)
+
+	freezeAccount := cfg != nil && cfg.CodexAccountProtection && !m.cooldownDisabledForAuth(auth)
 	if retryAfter == nil && (protectedRateLimit || isCodexRouteRateLimit(rerr)) && !m.cooldownDisabledForAuth(auth) {
 		wait := 30 * time.Second
 		if protectedRateLimit {
@@ -400,7 +398,7 @@ func (m *Manager) withCodexRetryAfterHint(ctx context.Context, err error, provid
 		return err
 	}
 	until := time.Now().Add(*retryAfter)
-	if localFreeze {
+	if freezeAccount {
 		m.freezeRateLimitedAccount(auth, until)
 	}
 	if scope := transientScope(ctx); scope != nil {

@@ -195,7 +195,7 @@ func (m *Manager) wrapStreamResult(ctx context.Context, auth *Auth, provider, re
 				applyRequestScopedActionToResult(action, okAction, &result)
 				m.recordExecutionResult(ctx, result, auth, ephemeralResult)
 				if !okAction && m.CodexAccountProtectionEnabled([]string{provider}) {
-					chunk.Err = protectedCooldownError(ctx, chunk.Err, routeModel)
+					chunk.Err = m.protectedCooldownError(ctx, chunk.Err, routeModel, opts)
 				}
 			}
 			if !forward {

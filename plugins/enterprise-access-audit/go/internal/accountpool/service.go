@@ -405,6 +405,9 @@ func (s *Service) pickOAuthLayer(request SchedulerPickRequest, candidates []sche
 	authID, decline, scope := s.engine.pickPool(scoped, primary, binding.CrossPoolExempt, poolID, memberPools)
 	if authID != "" {
 		resp := selected(authID)
+		for id := range primary {
+			resp.CooldownScope = append(resp.CooldownScope, id)
+		}
 		return &resp, poolRetry
 	}
 	if decline == "account_busy" {
@@ -418,6 +421,12 @@ func (s *Service) pickOAuthLayer(request SchedulerPickRequest, candidates []sche
 	}
 	resp := reject("account_pool_unavailable", http.StatusServiceUnavailable, true, "bound account is not an eligible candidate for this request; deferring to the api-key provider if configured")
 	resp.CooldownScope = scope
+	if len(scope) > 0 && request.Options.Metadata["pool_account_switch_allowed"] == true {
+		resp.CooldownScope = nil
+		for id := range primary {
+			resp.CooldownScope = append(resp.CooldownScope, id)
+		}
+	}
 	return &resp, poolRetry
 }
 

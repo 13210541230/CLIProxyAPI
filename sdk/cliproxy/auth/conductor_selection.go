@@ -1057,7 +1057,7 @@ func clearSchedulerSelectionID(meta map[string]any) {
 }
 
 func (m *Manager) pickViaPluginScheduler(ctx context.Context, scheduler PluginScheduler, provider string, providers []string, model string, opts cliproxyexecutor.Options, tried map[string]struct{}, candidates []*Auth) (*Auth, bool, error) {
-	if scheduler == nil || len(candidates) == 0 {
+	if scheduler == nil || (len(candidates) == 0 && !m.CodexAccountProtectionEnabled(providers)) {
 		clearSchedulerSelectionID(opts.Metadata)
 		return nil, false, nil
 	}
@@ -1120,6 +1120,7 @@ func (m *Manager) pickViaPluginScheduler(ctx context.Context, scheduler PluginSc
 	}
 	if resp.Decision == pluginapi.SchedulerDecisionSelected || (resp.Decision == "" && resp.AuthID != "") {
 		if selected := pickSchedulerAuthByID(candidates, resp.AuthID); selected != nil {
+			transientScope(ctx).rememberPoolAccounts(resp.CooldownScope)
 			keepSelectionID = true
 			return selected, true, nil
 		}
@@ -1139,6 +1140,22 @@ func (m *Manager) pickViaPluginScheduler(ctx context.Context, scheduler PluginSc
 
 // Check only the accounts identified by this policy rejection. Missing state,
 // mismatched models and unrelated admission failures have no reliable deadline.
+func (m *Manager) markFrozenPoolCandidates(ctx context.Context, opts cliproxyexecutor.Options, candidates []*Auth, model string, now time.Time) {
+	const key = "pool_frozen_accounts"
+	delete(opts.Metadata, key)
+	if opts.Metadata["pool_account_switch_allowed"] != true {
+		return
+	}
+	frozen := map[string]any{}
+	for _, a := range candidates {
+		blocked, _, until := isAuthBlockedForModelForRequest(ctx, a, m.selectionModelForAuth(a, model), now, opts.Headers)
+		if blocked && until.After(now) {
+			frozen[a.ID] = true
+		}
+	}
+	opts.Metadata[key] = frozen
+}
+
 func (m *Manager) poolCooldownDeadline(ctx context.Context, scope []string, model string, opts cliproxyexecutor.Options) time.Time {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -2078,6 +2095,7 @@ func (m *Manager) pickNextLegacy(ctx context.Context, provider, model string, op
 	eligibility := authSelectionEligibilityForRequest(ctx, opts)
 	pluginScheduler, schedulerAcross := m.snapshotPluginScheduler()
 
+	protected := pluginScheduler != nil && m.CodexAccountProtectionEnabled([]string{provider})
 	m.mu.RLock()
 	selector := m.selector
 	opts.Metadata[cliproxyexecutor.SessionAffinityModelMetadataKey] = selectionArgForSelector(selector, model)
@@ -2135,10 +2153,20 @@ func (m *Manager) pickNextLegacy(ctx context.Context, provider, model string, op
 		selectorAuths []*Auth
 		errAvailable  error
 	)
+	if protected {
+		m.markFrozenPoolCandidates(ctx, opts, candidates, model, now)
+	}
 	if len(candidates) > 0 {
 		available, selectorAuths, errAvailable = m.availableAuthsForSelector(ctx, selector, candidates, provider, model, now, schedulerAcross, opts.Headers)
 		if errAvailable != nil && !canInspectUnavailableAffinity {
 			m.mu.RUnlock()
+			if protected && !IsTerminalAuthError(errAvailable) {
+				_, _, scopedErr := m.pickViaPluginScheduler(ctx, pluginScheduler, provider, []string{provider}, model, opts, tried, nil)
+				var rejection *poolCooldownRejection
+				if errors.As(scopedErr, &rejection) {
+					return nil, nil, scopedErr
+				}
+			}
 			m.warnLogAuthUnavailable(ctx, []string{provider}, model, opts, tried, errAvailable)
 			return nil, nil, errAvailable
 		}
@@ -2504,6 +2532,7 @@ func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, m
 	}
 	pluginScheduler, schedulerAcross := m.snapshotPluginScheduler()
 
+	protected := pluginScheduler != nil && m.CodexAccountProtectionEnabled(providers)
 	m.mu.RLock()
 	selector := m.selector
 	opts.Metadata[cliproxyexecutor.SessionAffinityModelMetadataKey] = selectionArgForSelector(selector, model)
@@ -2565,10 +2594,20 @@ func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, m
 		selectorAuths []*Auth
 		errAvailable  error
 	)
+	if protected {
+		m.markFrozenPoolCandidates(ctx, opts, candidates, model, now)
+	}
 	if len(candidates) > 0 {
 		available, selectorAuths, errAvailable = m.availableAuthsForSelector(ctx, selector, candidates, "mixed", model, now, schedulerAcross, opts.Headers)
 		if errAvailable != nil && !canInspectUnavailableAffinity {
 			m.mu.RUnlock()
+			if protected && !IsTerminalAuthError(errAvailable) {
+				_, _, scopedErr := m.pickViaPluginScheduler(ctx, pluginScheduler, "mixed", providers, model, opts, tried, nil)
+				var rejection *poolCooldownRejection
+				if errors.As(scopedErr, &rejection) {
+					return nil, nil, "", scopedErr
+				}
+			}
 			m.warnLogAuthUnavailable(ctx, providers, model, opts, tried, errAvailable)
 			return nil, nil, "", errAvailable
 		}

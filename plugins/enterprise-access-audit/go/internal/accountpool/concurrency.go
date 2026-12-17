@@ -271,7 +271,16 @@ func (e *Engine) pick(request schedulerPickRequest, strict bool, selection *pool
 	e.pruneLocked(now)
 
 	retrySource := metadataString(request.Options.Metadata, "pool_retry_source_auth")
-	primaryRetry := selection != nil && retrySource != ""
+	sessionKey := ""
+	if e.cfg.Session != nil {
+		sessionKey = e.cfg.Session(request)
+	}
+	frozen, _ := request.Options.Metadata["pool_frozen_accounts"].(map[string]any)
+	bound := e.sessions[sessionKey]
+	primaryRetry := selection != nil && (retrySource != "" || sessionKey != "" && frozen[bound.AuthID] == true && !selection.needsRebind(bound))
+	if primaryRetry {
+		sessionKey = ""
+	}
 	loads := make([]candidateLoad, 0, len(request.Candidates))
 	seen := make(map[string]struct{}, len(request.Candidates))
 	for _, candidate := range request.Candidates {
@@ -311,10 +320,6 @@ func (e *Engine) pick(request schedulerPickRequest, strict bool, selection *pool
 		return "", ""
 	}
 
-	sessionKey := ""
-	if !primaryRetry && e.cfg.Session != nil {
-		sessionKey = e.cfg.Session(request)
-	}
 	if sessionKey != "" {
 		if binding, ok := e.sessions[sessionKey]; ok && binding.AuthID != "" {
 			if strict && selection != nil && selection.needsRebind(binding) {
