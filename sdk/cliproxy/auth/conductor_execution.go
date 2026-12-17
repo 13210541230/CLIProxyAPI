@@ -785,7 +785,17 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 	var lastAuthID string
 	var lastErr error
 	var upstreamErr error
+	var releaseAccount func()
+	defer func() {
+		if releaseAccount != nil {
+			releaseAccount()
+		}
+	}()
 	for {
+		if releaseAccount != nil {
+			releaseAccount()
+			releaseAccount = nil
+		}
 		opts.Metadata = cloneRequestMetadata(opts.Metadata)
 		pickOpts := opts
 		m.setPoolRetrySource(pickOpts, providers, req, lastAuthID, lastErr)
@@ -833,6 +843,15 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 		}
 		attempted[auth.ID] = struct{}{}
 		lastAuthID = auth.ID
+		var errAcquire error
+		releaseAccount, errAcquire = m.acquireAccountExecution(ctx, auth, routeModel)
+		if errAcquire != nil {
+			if ctx.Err() != nil {
+				return cliproxyexecutor.Response{}, ctx.Err()
+			}
+			lastErr = errAcquire
+			continue
+		}
 		var errPrepare error
 		auth, errPrepare = m.prepareRequestAuth(execCtx, executor, auth)
 		if errPrepare != nil {
@@ -1104,7 +1123,17 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 	var lastAuthID string
 	var lastErr error
 	var upstreamErr error
+	var releaseAccount func()
+	defer func() {
+		if releaseAccount != nil {
+			releaseAccount()
+		}
+	}()
 	for {
+		if releaseAccount != nil {
+			releaseAccount()
+			releaseAccount = nil
+		}
 		opts.Metadata = cloneRequestMetadata(opts.Metadata)
 		pickOpts := opts
 		m.setPoolRetrySource(pickOpts, providers, req, lastAuthID, lastErr)
@@ -1152,6 +1181,15 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 		}
 		attempted[auth.ID] = struct{}{}
 		lastAuthID = auth.ID
+		var errAcquire error
+		releaseAccount, errAcquire = m.acquireAccountExecution(ctx, auth, routeModel)
+		if errAcquire != nil {
+			if ctx.Err() != nil {
+				return cliproxyexecutor.Response{}, ctx.Err()
+			}
+			lastErr = errAcquire
+			continue
+		}
 		var errPrepare error
 		auth, errPrepare = m.prepareRequestAuth(execCtx, executor, auth)
 		if errPrepare != nil {
@@ -2791,6 +2829,14 @@ func (m *Manager) VerifyInference(ctx context.Context, id, model string) (*Auth,
 		stateModel = canonicalModelKey(routeModel)
 	}
 
+	releaseAccount, errAcquire := m.acquireAccountExecution(ctx, auth, routeModel)
+	if errAcquire != nil {
+		return auth, errAcquire
+	}
+	if releaseAccount != nil {
+		defer releaseAccount()
+	}
+
 	sessionID := fmt.Sprintf("verify-%s-%d", auth.ID, time.Now().UTC().UnixNano())
 	// Codex upstreams reject integer max_output_tokens below 16, so the minimal
 	// verification budget must sit at that floor.
@@ -2816,11 +2862,13 @@ func (m *Manager) VerifyInference(ctx context.Context, id, model string) (*Auth,
 	regEpoch := auth.RegistrationEpoch
 
 	streamRes, errStream := executor.ExecuteStream(execCtx, auth, req, opts)
+	errStream = m.withCodexRetryAfterHint(execCtx, errStream, provider, auth)
 	if errStream != nil {
 		rerr := resultErrorFromError(errStream)
 		if rerr != nil && rerr.HTTPStatus == http.StatusNotImplemented {
 			opts.Stream = false
 			resp, errExec := executor.Execute(execCtx, auth, req, opts)
+			errExec = m.withCodexRetryAfterHint(execCtx, errExec, provider, auth)
 			rerrExec := resultErrorFromError(errExec)
 			if rerrExec != nil {
 				rerrExec.Message = sanitizeRenewalMessage(rerrExec.Message)
@@ -2899,7 +2947,7 @@ func (m *Manager) VerifyInference(ctx context.Context, id, model string) (*Auth,
 	if streamRes != nil && streamRes.Chunks != nil {
 		for chunk := range streamRes.Chunks {
 			if chunk.Err != nil && chunkErr == nil {
-				chunkErr = chunk.Err
+				chunkErr = m.withCodexRetryAfterHint(execCtx, chunk.Err, provider, auth)
 			}
 			if chunk.Incomplete {
 				sawIncomplete = true

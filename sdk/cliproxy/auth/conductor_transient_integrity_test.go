@@ -1275,3 +1275,77 @@ func TestAccountFreezeSurvivesSelectionAndAuthUpdate(t *testing.T) {
 		}
 	}
 }
+
+func TestProtectedStreamOwnsAccountThroughTerminal502(t *testing.T) {
+	ctx := context.Background()
+	m := NewManager(nil, nil, nil)
+	cfg := &config.Config{}
+	cfg.CodexAccountProtection = true
+	m.SetConfig(cfg)
+	ids := registerOverloadAuths(t, m, 2)
+	for _, id := range ids {
+		a, _ := m.GetByID(id)
+		a.Attributes[AttributeAuthKind] = AuthKindOAuth
+		if _, err := m.Update(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := make(chan cliproxyexecutor.StreamChunk, 2)
+	source <- cliproxyexecutor.StreamChunk{Payload: []byte("data: working")}
+	var calls atomic.Int32
+	ex := &customStreamMockExecutor{identifier: "codex", streamFn: func(context.Context, *Auth, cliproxyexecutor.Request, cliproxyexecutor.Options) (*cliproxyexecutor.StreamResult, error) {
+		calls.Add(1)
+		return &cliproxyexecutor.StreamResult{Chunks: source}, nil
+	}}
+	ex.executeFn = func(context.Context, *Auth, cliproxyexecutor.Request, cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+		calls.Add(1)
+		return cliproxyexecutor.Response{}, nil
+	}
+	ex.countFn = ex.executeFn
+	m.RegisterExecutor(ex)
+	req := cliproxyexecutor.Request{Model: "gpt-5.6-terra"}
+	opts := func(id string) cliproxyexecutor.Options {
+		return cliproxyexecutor.Options{Metadata: map[string]any{cliproxyexecutor.PinnedAuthMetadataKey: id}}
+	}
+	providers := []string{"codex"}
+	stream, err := m.ExecuteStream(ctx, providers, req, opts(ids[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-stream.Chunks
+	if _, held := m.accountExecutions.Load(ids[0]); !held {
+		t.Fatal("account released at first stream chunk")
+	}
+	if _, err := m.Execute(ctx, providers, req, opts(ids[1])); err != nil {
+		t.Fatalf("independent account blocked: %v", err)
+	}
+	const waiters = 8
+	results := make(chan error, waiters)
+	for i := range waiters {
+		go func() {
+			var err error
+			if i%2 == 0 {
+				_, err = m.Execute(ctx, providers, req, opts(ids[0]))
+			} else {
+				_, err = m.ExecuteCount(ctx, providers, req, opts(ids[0]))
+			}
+			results <- err
+		}()
+	}
+	hint := 350 * time.Second
+	source <- cliproxyexecutor.StreamChunk{Err: customStatusError{code: 502, msg: "server_is_overloaded", retryAfter: &hint}}
+	close(source)
+	for range stream.Chunks {
+	}
+	for range waiters {
+		if <-results == nil {
+			t.Fatal("frozen account accepted a waiting request")
+		}
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("upstream calls = %d, want one per account", got)
+	}
+	if _, held := m.accountExecutions.Load(ids[0]); held {
+		t.Fatal("completed stream leaked its account lock")
+	}
+}

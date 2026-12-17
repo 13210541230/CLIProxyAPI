@@ -407,6 +407,38 @@ func (m *Manager) withCodexRetryAfterHint(ctx context.Context, err error, provid
 	return &codexRetryAfterHintError{cause: err, until: until}
 }
 
+// Acquire a per-account execution slot across models and client sessions.
+// Closing the channel after publishing the result wakes waiters to recheck
+// the live deadline. Different accounts never share a slot.
+func (m *Manager) acquireAccountExecution(ctx context.Context, auth *Auth, model string) (func(), error) {
+	if auth == nil || auth.AuthKind() != AuthKindOAuth || !m.CodexAccountProtectionEnabled([]string{auth.Provider}) {
+		return nil, nil
+	}
+	done := make(chan struct{})
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		occupied, loaded := m.accountExecutions.LoadOrStore(auth.ID, done)
+		if !loaded {
+			release := func() {
+				m.accountExecutions.Delete(auth.ID)
+				close(done)
+			}
+			if err := m.accountFreezeBeforeDispatch(auth, model); err != nil {
+				release()
+				return nil, err
+			}
+			return release, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-occupied.(chan struct{}):
+		}
+	}
+}
+
 // Recheck the live account after admission. The selection snapshot can predate
 // another request's upstream Retry-After, especially when admission queued.
 func (m *Manager) accountFreezeBeforeDispatch(auth *Auth, model string) error {
