@@ -388,7 +388,7 @@ func (m *Manager) withCodexRetryAfterHint(ctx context.Context, err error, provid
 	if retryAfter == nil && (protectedRateLimit || isCodexRouteRateLimit(rerr)) && !m.cooldownDisabledForAuth(auth) {
 		wait := 30 * time.Second
 		if protectedRateLimit {
-			wait = time.Second
+			wait = 5 * time.Second
 		} else if cfg != nil && cfg.RouteRateLimitCooldownSeconds > 0 {
 			wait = time.Duration(cfg.RouteRateLimitCooldownSeconds) * time.Second
 		}

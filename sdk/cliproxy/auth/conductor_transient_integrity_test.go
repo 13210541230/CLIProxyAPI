@@ -1131,17 +1131,18 @@ func TestProtectedPoolRetryAfterUpstreamFailure(t *testing.T) {
 	}
 }
 
-func TestProtected429FreezesAccountUntilHintOrOneSecond(t *testing.T) {
+func TestProtected429FreezesAccountUntilHintOrFiveSeconds(t *testing.T) {
 	for _, tc := range []struct {
 		name, body  string
 		hint        string
 		wantSeconds int
 		local       bool
 	}{
-		{"plain", "Too Many Requests", "", 1, true},
-		{"generic", `{"error":{"code":"rate_limit_exceeded"}}`, "", 1, true},
+		{"plain", "Too Many Requests", "", 5, true},
+		{"generic", `{"error":{"code":"rate_limit_exceeded"}}`, "", 5, true},
+		{"short explicit", "Too Many Requests", "1", 1, true},
 		{"explicit", `{"error":{"code":"rate_limit_exceeded"}}`, "27", 27, true},
-		{"quota", `{"error":{"type":"usage_limit_reached"}}`, "", 1, true},
+		{"quota", `{"error":{"type":"usage_limit_reached"}}`, "", 5, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := NewManager(nil, nil, nil)
@@ -1232,10 +1233,10 @@ func TestProtectedPoolReturnsShortestAccountFreeze(t *testing.T) {
 		return cliproxyexecutor.Response{}, customStatusError{code: 429, msg: "Too Many Requests"}
 	}})
 	_, err := m.Execute(ctx, []string{"codex"}, cliproxyexecutor.Request{Model: "gpt-5.6-terra"}, cliproxyexecutor.Options{})
-	if got := SafeResponseHeaders(err).Get("Retry-After"); picks != 3 || got != "1" {
+	if got := SafeResponseHeaders(err).Get("Retry-After"); picks != 3 || got != "5" {
 		t.Fatalf("picks=%d retry=%q error=%v", picks, got, err)
 	}
-	for i, sec := range []int{349, 30, 1} {
+	for i, sec := range []int{349, 30, 5} {
 		a, _ := m.GetByID(ids[i])
 		left := time.Until(a.localRateLimitUntil)
 		want := time.Duration(sec) * time.Second
