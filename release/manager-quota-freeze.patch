@@ -77,7 +77,7 @@
    renderCardStatus
  }: QuotaSectionProps<TState, TData>) {
    const { t } = useTranslation();
-@@ -238,10 +240,15 @@
+@@ -238,10 +240,20 @@
    const pendingQuotaRefreshRef = useRef(false);
    const prevFilesLoadingRef = useRef(loading);
  
@@ -85,13 +85,18 @@
 +  const handleRefresh = useCallback(async () => {
 +    if (refreshFiles) {
 +      const fresh = await refreshFiles();
-+      if (fresh) await loadQuota(fresh.filter(config.filterFn), 'all', setLoading);
++      if (fresh) {
++        const displayed = effectiveViewMode === 'all' ? displayFiles : pageItems;
++        const names = new Set(displayed.map(file => file.name));
++        const targets = fresh.filter(file => names.has(file.name) && config.filterFn(file));
++        if (targets.length) await loadQuota(targets, effectiveViewMode === 'all' ? 'all' : 'page', setLoading);
++      }
 +      return;
 +    }
      pendingQuotaRefreshRef.current = true;
      void triggerHeaderRefresh();
 -  }, []);
-+  }, [refreshFiles, loadQuota, config, setLoading]);
++  }, [refreshFiles, loadQuota, config, setLoading, effectiveViewMode, displayFiles, pageItems]);
  
    useEffect(() => {
      const wasLoading = prevFilesLoadingRef.current;
