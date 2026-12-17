@@ -106,7 +106,7 @@ type Config struct {
 	// 0 keeps the legacy default cooldown. Negative values disable these cooldowns.
 	TransientErrorCooldownSeconds int `yaml:"transient-error-cooldown-seconds" json:"transient-error-cooldown-seconds"`
 
-	// RouteRateLimitCooldownSeconds defaults to 30 for a Codex route rejection without a hint.
+	// RouteRateLimitCooldownSeconds controls unprotected route-limit fallback. Protected requests use one second.
 	RouteRateLimitCooldownSeconds int  `yaml:"route-rate-limit-cooldown-seconds" json:"route-rate-limit-cooldown-seconds"`
 	CodexAccountProtection        bool `yaml:"codex-account-protection" json:"codex-account-protection"`
 

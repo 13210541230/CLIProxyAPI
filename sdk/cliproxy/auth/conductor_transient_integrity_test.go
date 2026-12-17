@@ -1059,3 +1059,129 @@ func TestProtectedPoolCooldownResponse(t *testing.T) {
 		})
 	}
 }
+
+func TestProtectedPoolRetryAfterUpstreamFailure(t *testing.T) {
+	for _, status := range []int{429, 502, 503} {
+		for _, mode := range []string{"execute", "stream", "count"} {
+			m := NewManager(nil, nil, nil)
+			cfg := &config.Config{}
+			cfg.CodexAccountProtection = true
+			m.SetConfig(cfg)
+			ids := registerOverloadAuths(t, m, 2)
+			for _, id := range ids {
+				a, _ := m.GetByID(id)
+				a.Attributes[AttributeAuthKind] = AuthKindOAuth
+				if _, err := m.Update(context.Background(), a); err != nil {
+					t.Fatal(err)
+				}
+			}
+			picks := 0
+			m.SetPluginScheduler(&exclusiveTransientTestScheduler{&fakePluginScheduler{handled: true, pick: func(_ context.Context, req pluginapi.SchedulerPickRequest) (pluginapi.SchedulerPickResponse, bool, error) {
+				id := ids[0]
+				if picks > 0 {
+					if req.Options.Metadata["pool_retry_source_auth"] != id {
+						t.Fatalf("%d second pick missing source", status)
+					}
+					id = ids[1]
+				}
+				picks++
+				return pluginapi.SchedulerPickResponse{Handled: true, AuthID: id}, true, nil
+			}}})
+			failure := func(ctx context.Context, auth *Auth) error {
+				cliproxyexecutor.MarkUpstreamAttempt(ctx)
+				if auth.ID == ids[0] {
+					return customStatusError{code: status, msg: "upstream unavailable"}
+				}
+				return nil
+			}
+			opts := cliproxyexecutor.Options{Metadata: map[string]any{cliproxyexecutor.CanonicalSessionIDMetadataKey: "synthetic-session"}}
+			req := cliproxyexecutor.Request{Model: "gpt-5.6-terra"}
+			var err error
+			if mode == "stream" {
+				m.RegisterExecutor(&customStreamMockExecutor{identifier: "codex", streamFn: func(ctx context.Context, auth *Auth, _ cliproxyexecutor.Request, _ cliproxyexecutor.Options) (*cliproxyexecutor.StreamResult, error) {
+					if err := failure(ctx, auth); err != nil {
+						return nil, err
+					}
+					return successStreamResult(), nil
+				}})
+				var stream *cliproxyexecutor.StreamResult
+				stream, err = m.ExecuteStream(context.Background(), []string{"codex"}, req, opts)
+				if stream != nil {
+					for chunk := range stream.Chunks {
+						if chunk.Err != nil {
+							err = chunk.Err
+						}
+					}
+				}
+			} else {
+				invoke := func(ctx context.Context, auth *Auth, _ cliproxyexecutor.Request, _ cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+					return cliproxyexecutor.Response{Payload: []byte(`{"ok":true}`)}, failure(ctx, auth)
+				}
+				m.RegisterExecutor(&mockCustomErrorExecutor{identifier: "codex", executeFn: invoke, countFn: invoke})
+				if mode == "count" {
+					_, err = m.ExecuteCount(context.Background(), []string{"codex"}, req, opts)
+				} else {
+					_, err = m.Execute(context.Background(), []string{"codex"}, req, opts)
+				}
+			}
+			if err != nil || picks != 2 {
+				t.Fatalf("%d: picks=%d err=%v", status, picks, err)
+			}
+		}
+	}
+}
+
+func TestProtected429FreezesAllModelsOnlyWithoutHint(t *testing.T) {
+	for _, tc := range []struct {
+		name, body  string
+		hint        string
+		wantSeconds int
+		local       bool
+	}{
+		{"plain", "Too Many Requests", "", 1, true},
+		{"generic", `{"error":{"code":"rate_limit_exceeded"}}`, "", 1, true},
+		{"explicit", `{"error":{"code":"rate_limit_exceeded"}}`, "27", 27, false},
+		{"quota", `{"error":{"type":"usage_limit_reached"}}`, "", 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := NewManager(nil, nil, nil)
+			cfg := &config.Config{}
+			cfg.CodexAccountProtection = true
+			cfg.RouteRateLimitCooldownSeconds = 30
+			m.SetConfig(cfg)
+			id := registerOverloadAuths(t, m, 1)[0]
+			a, _ := m.GetByID(id)
+			a.Attributes[AttributeAuthKind] = AuthKindOAuth
+			a, err := m.Update(context.Background(), a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := newUpstreamAttemptContext(context.Background())
+			if tc.hint != "" {
+				internallogging.SetResponseHeaders(ctx, http.Header{"Retry-After": {tc.hint}})
+			}
+			source := customStatusError{code: 429, msg: tc.body}
+			got := m.withCodexRetryAfterHint(ctx, source, "codex", a)
+			var hinted *codexRetryAfterHintError
+			if errors.As(got, &hinted) {
+				left := time.Until(hinted.until)
+				max := time.Duration(tc.wantSeconds) * time.Second
+				if left > max || left < max-time.Second {
+					t.Fatalf("hint remaining %v", left)
+				}
+			} else if tc.wantSeconds != 0 {
+				t.Fatalf("missing hint: %v", got)
+			}
+			current, _ := m.GetByID(id)
+			blocked, _, until := isAuthBlockedForModel(current, "other-model", time.Now())
+			if blocked != tc.local {
+				t.Fatalf("other model blocked=%t", blocked)
+			}
+			if blocked {
+				if expired, _, _ := isAuthBlockedForModel(current, "other-model", until); expired {
+					t.Fatal("freeze survived deadline")
+				}
+			}
+		})
+	}
+}

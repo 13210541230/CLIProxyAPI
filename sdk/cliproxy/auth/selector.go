@@ -868,6 +868,14 @@ func isAuthBlockedForModel(auth *Auth, model string, now time.Time) (bool, block
 }
 
 func isAuthBlockedForModelForRequest(ctx context.Context, auth *Auth, model string, now time.Time, clientHeaders ...http.Header) (bool, blockReason, time.Time) {
+	blocked, reason, until := authAvailabilityForRequest(ctx, auth, model, now, clientHeaders...)
+	if auth != nil && auth.localRateLimitUntil.After(now) && (!blocked || !until.IsZero() && auth.localRateLimitUntil.After(until)) {
+		return true, blockReasonCooldown, auth.localRateLimitUntil
+	}
+	return blocked, reason, until
+}
+
+func authAvailabilityForRequest(ctx context.Context, auth *Auth, model string, now time.Time, clientHeaders ...http.Header) (bool, blockReason, time.Time) {
 	if auth == nil {
 		return true, blockReasonOther, time.Time{}
 	}

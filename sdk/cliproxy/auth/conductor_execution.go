@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
@@ -122,6 +123,32 @@ func preferredExecutionAttemptError(fallback, upstream error) error {
 func (m *Manager) CodexAccountProtectionEnabled(providers []string) bool {
 	cfg := m.runtimeConfigSnapshot()
 	return cfg != nil && cfg.CodexAccountProtection && !m.HomeEnabled() && len(providers) == 1 && strings.EqualFold(providers[0], "codex")
+}
+
+// A scheduler-only marker permits a single primary-pool substitute after a real upstream failure.
+func (m *Manager) setPoolRetrySource(opts cliproxyexecutor.Options, providers []string, req cliproxyexecutor.Request, attempted map[string]struct{}, err error) {
+	const key = "pool_retry_source_auth"
+	delete(opts.Metadata, key)
+	if len(attempted) != 1 || !hasUpstreamExecutionAttempt(err) || !m.CodexAccountProtectionEnabled(providers) ||
+		pinnedAuthIDFromMetadata(opts.Metadata) != "" || isRequestInvalidError(err) || isApplyPatchToolArgumentFault(err) ||
+		isRequestTerminatedError(err) || isRequestStopError(err) || cliproxyexecutor.IsUpstreamWebsocketTurnError(err) {
+		return
+	}
+	switch statusCodeFromError(err) {
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable:
+	default:
+		return
+	}
+	for _, body := range [][]byte{opts.OriginalRequest, req.Payload} {
+		if ojson.GetBytesNoCopy(body, "previous_response_id").String() != "" {
+			return
+		}
+	}
+	for id := range attempted {
+		if m.isCodexOAuth(id) {
+			opts.Metadata[key] = id
+		}
+	}
 }
 
 type poolCooldownRejection struct {
@@ -741,6 +768,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 		}
 		opts.Metadata = cloneRequestMetadata(opts.Metadata)
 		pickOpts := opts
+		m.setPoolRetrySource(pickOpts, providers, req, attempted, lastErr)
 		if homeMode {
 			pickOpts = withHomeRetryRound(pickOpts, retryRound)
 			pickOpts = withHomeAuthCount(pickOpts, homeAuthCount)
@@ -1039,6 +1067,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 		}
 		opts.Metadata = cloneRequestMetadata(opts.Metadata)
 		pickOpts := opts
+		m.setPoolRetrySource(pickOpts, providers, req, attempted, lastErr)
 		if homeMode {
 			pickOpts = withHomeRetryRound(pickOpts, retryRound)
 			pickOpts = withHomeAuthCount(pickOpts, homeAuthCount)
@@ -1345,6 +1374,7 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 		}
 		opts.Metadata = cloneRequestMetadata(opts.Metadata)
 		pickOpts := opts
+		m.setPoolRetrySource(pickOpts, providers, req, attempted, lastErr)
 		if homeMode {
 			pickOpts = withHomeRetryRound(pickOpts, retryRound)
 			pickOpts = withHomeAuthCount(pickOpts, homeAuthCount)

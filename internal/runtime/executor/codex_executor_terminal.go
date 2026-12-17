@@ -349,7 +349,7 @@ func newCodexStatusErrWithHeadersAndCooling(statusCode int, headers http.Header,
 	if retryAfter := parseCodexRetryAfter(errCode, body, time.Now()); retryAfter != nil {
 		err.retryAfter = retryAfter
 	} else if errCode == http.StatusTooManyRequests || isCodexOverloadWithRetryHint(errCode, body) {
-		if retryAfter := parseRetryAfterHeader(headers, time.Now()); retryAfter != nil {
+		if retryAfter := codexRetryHeaderDelay(headers); retryAfter != nil {
 			err.retryAfter = retryAfter
 		} else {
 			err.retryAfter = codexEmbeddedRetryAfter(body)
@@ -376,6 +376,10 @@ func codexEmbeddedRetryAfter(body []byte) *time.Duration {
 		}
 		return true
 	})
+	return codexRetryHeaderDelay(headers)
+}
+
+func codexRetryHeaderDelay(headers http.Header) *time.Duration {
 	if delay := parseRetryAfterHeader(headers, time.Now()); delay != nil {
 		return delay
 	}

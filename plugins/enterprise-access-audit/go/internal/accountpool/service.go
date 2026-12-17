@@ -288,6 +288,10 @@ func (s *Service) Pick(request SchedulerPickRequest) SchedulerPickResponse {
 	// time since the session's last request, not its last OAuth success.
 	s.touchBoundSession(request, caller)
 
+	oauthResp, poolRetry := s.pickOAuthLayer(request, oauthCands)
+	if poolRetry && oauthResp != nil {
+		return *oauthResp
+	}
 	var apiKeyResp *SchedulerPickResponse
 	if len(apiKeyCands) > 0 {
 		scoped := withSessionNamespace(request, nsJoin("apikey", caller))
@@ -298,7 +302,6 @@ func (s *Service) Pick(request SchedulerPickRequest) SchedulerPickResponse {
 		}
 	}
 
-	oauthResp := s.pickOAuthLayer(request, oauthCands)
 	result := decideLayeredPick(request, oauthResp, apiKeyResp)
 	for _, resp := range []*SchedulerPickResponse{oauthResp, apiKeyResp} {
 		if resp != nil && resp.Decision == "selected" && resp.AuthID != result.AuthID {
@@ -311,7 +314,7 @@ func (s *Service) Pick(request SchedulerPickRequest) SchedulerPickResponse {
 // pickOAuthLayer applies pool semantics to OAuth candidates: disabled or
 // unconfigured pools fall back to global selection so a stale exclusive
 // registration keeps serving requests instead of failing closed.
-func (s *Service) pickOAuthLayer(request SchedulerPickRequest, candidates []schedulerAuthCandidate) *SchedulerPickResponse {
+func (s *Service) pickOAuthLayer(request SchedulerPickRequest, candidates []schedulerAuthCandidate) (*SchedulerPickResponse, bool) {
 	scoped := request
 	scoped.Candidates = candidates
 	caller := callerNamespace(request.Options.Metadata)
@@ -333,7 +336,7 @@ func (s *Service) pickOAuthLayer(request SchedulerPickRequest, candidates []sche
 	// pass-through for this in-flight selection; subsequent picks delegate
 	// directly to the host builtin.
 	if !enabled {
-		return globalPick(oauthNamespace(false, false, "", caller))
+		return globalPick(oauthNamespace(false, false, "", caller)), false
 	}
 
 	// A management-authorized probe targets a single credential rather than
@@ -343,29 +346,30 @@ func (s *Service) pickOAuthLayer(request SchedulerPickRequest, candidates []sche
 	pin := metadataString(request.Options.Metadata, "pinned_auth_id")
 	if probe && metadataString(request.Options.Metadata, "source") == "plugin_host_model_callback" &&
 		strings.TrimSpace(pin) != "" && len(request.Candidates) == 1 && request.Candidates[0].ID == pin {
-		return globalPick("management-probe:" + pin)
+		return globalPick("management-probe:" + pin), false
 	}
 
 	// Empty policy: nothing to enforce. Pass codex through to the global
 	// selector so the service stays usable before any pool is configured.
 	if !ready {
-		return globalPick(oauthNamespace(true, false, "", caller))
+		return globalPick(oauthNamespace(true, false, "", caller)), false
 	}
 
 	callerHash := callerHashOf(request)
 	if callerHash == "" {
 		resp := reject("identity_missing", http.StatusBadRequest, false, "caller hash is required for Codex pool routing")
-		return &resp
+		return &resp, false
 	}
 	binding, bound := CallerBinding(p, callerHash)
 	if !bound {
-		return globalPick(oauthNamespace(true, true, "", caller))
+		return globalPick(oauthNamespace(true, true, "", caller)), false
 	}
+	poolRetry := metadataString(request.Options.Metadata, "pool_retry_source_auth") != ""
 	poolID := binding.PoolID
 	pool, ok := PoolByID(p, poolID)
 	if !ok || !pool.Enabled {
 		resp := reject("account_pool_disabled", http.StatusServiceUnavailable, true, "assigned pool is disabled or missing")
-		return &resp
+		return &resp, poolRetry
 	}
 	primary := make(map[string]struct{})
 	allowed := make(map[string]struct{})
@@ -401,20 +405,20 @@ func (s *Service) pickOAuthLayer(request SchedulerPickRequest, candidates []sche
 	authID, decline, scope := s.engine.pickPool(scoped, primary, binding.CrossPoolExempt, poolID, memberPools)
 	if authID != "" {
 		resp := selected(authID)
-		return &resp
+		return &resp, poolRetry
 	}
 	if decline == "account_busy" {
 		resp := reject("account_busy", http.StatusServiceUnavailable, true, "bound account is saturated; deferring to the api-key provider if configured")
-		return &resp
+		return &resp, poolRetry
 	}
 	if decline == "account_pool_no_candidates" {
 		resp := reject("account_pool_unavailable", http.StatusServiceUnavailable, true, "assigned account pool has no eligible candidates for this request; deferring to the api-key provider if configured")
 		resp.CooldownScope = scope
-		return &resp
+		return &resp, poolRetry
 	}
 	resp := reject("account_pool_unavailable", http.StatusServiceUnavailable, true, "bound account is not an eligible candidate for this request; deferring to the api-key provider if configured")
 	resp.CooldownScope = scope
-	return &resp
+	return &resp, poolRetry
 }
 
 // touchBoundSession refreshes the idle clock of the caller's pool binding

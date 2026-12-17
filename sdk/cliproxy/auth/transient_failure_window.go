@@ -339,11 +339,43 @@ func isCodexRouteRateLimit(err *Error) bool {
 	return false
 }
 
+// Keep ordinary unscoped 429 responses on the temporary cooldown path.
+type codexTemporaryLimit struct{ error }
+
+func (e codexTemporaryLimit) Unwrap() error            { return e.error }
+func (codexTemporaryLimit) IsTransientRateLimit() bool { return true }
+
+func ordinaryCodexRateLimit(err error) bool {
+	if statusCodeFromError(err) != http.StatusTooManyRequests || isCredentialScopedError(err) || isRequestInvalidError(err) {
+		return false
+	}
+	body := err.Error()
+	for _, path := range []string{"error.code", "error.type", "code", "type", "body.error.code", "body.error.type"} {
+		switch strings.ToLower(ojson.Get(body, path).String()) {
+		case "", "rate_limit_exceeded", "rate_limit_error", "too_many_requests":
+		default:
+			return false
+		}
+	}
+	// Legacy gateways may return a plain quota or billing explanation without a code.
+	lower := strings.ToLower(body)
+	for _, word := range []string{"quota", "usage limit", "usage_limit", "billing", "subscription", "balance", "exhausted"} {
+		if strings.Contains(lower, word) {
+			return false
+		}
+	}
+	return true
+}
+
 // withCodexRetryAfterHint preserves an HTTP response hint across attempt
 // contexts so that all retry layers respect the same upstream deadline.
 func (m *Manager) withCodexRetryAfterHint(ctx context.Context, err error, provider string, auth *Auth) error {
 	if err == nil || auth == nil || !strings.EqualFold(provider, "codex") || auth.AuthKind() != AuthKindOAuth {
 		return err
+	}
+	cfg := m.runtimeConfigSnapshot()
+	if cfg != nil && cfg.CodexAccountProtection && !isTransientRateLimitError(err) && ordinaryCodexRateLimit(err) {
+		err = codexTemporaryLimit{err}
 	}
 	if !isCodexRetryHintApplicable(err) {
 		return err
@@ -352,9 +384,14 @@ func (m *Manager) withCodexRetryAfterHint(ctx context.Context, err error, provid
 	if retryAfter == nil {
 		retryAfter = codexRetryAfter(ctx)
 	}
-	if retryAfter == nil && isCodexRouteRateLimit(resultErrorFromError(err)) && !m.cooldownDisabledForAuth(auth) {
+	rerr := resultErrorFromError(err)
+	protectedRateLimit := cfg != nil && cfg.CodexAccountProtection && isTransientRateLimitResultError(rerr)
+	localFreeze := retryAfter == nil && protectedRateLimit && !m.cooldownDisabledForAuth(auth)
+	if retryAfter == nil && (protectedRateLimit || isCodexRouteRateLimit(rerr)) && !m.cooldownDisabledForAuth(auth) {
 		wait := 30 * time.Second
-		if cfg := m.runtimeConfigSnapshot(); cfg != nil && cfg.RouteRateLimitCooldownSeconds > 0 {
+		if protectedRateLimit {
+			wait = time.Second
+		} else if cfg != nil && cfg.RouteRateLimitCooldownSeconds > 0 {
 			wait = time.Duration(cfg.RouteRateLimitCooldownSeconds) * time.Second
 		}
 		retryAfter = &wait
@@ -363,16 +400,38 @@ func (m *Manager) withCodexRetryAfterHint(ctx context.Context, err error, provid
 		return err
 	}
 	until := time.Now().Add(*retryAfter)
+	if localFreeze {
+		m.freezeRateLimitedAccount(auth, until)
+	}
 	if scope := transientScope(ctx); scope != nil {
 		scope.recordHint(auth.ID, until)
 	}
 	return &codexRetryAfterHintError{cause: err, until: until}
 }
 
+// Publish the short, account-wide admission pause to every model shard.
+func (m *Manager) freezeRateLimitedAccount(source *Auth, until time.Time) {
+	release := m.lockAuthMutation(source.ID)
+	defer release()
+	m.mu.Lock()
+	current := m.auths[source.ID]
+	if current == nil || current.RegistrationEpoch != source.RegistrationEpoch || current.CredentialVersion != source.CredentialVersion || !until.After(current.localRateLimitUntil) {
+		m.mu.Unlock()
+		return
+	}
+	current.localRateLimitUntil = until
+	current.Generation++
+	snapshot := current.Clone()
+	m.mu.Unlock()
+	if m.scheduler != nil {
+		m.scheduler.upsertAuthResult(snapshot, nil, true)
+	}
+}
+
 func isCodexRetryHintApplicable(err error) bool {
 	rerr := resultErrorFromError(err)
 	return rerr != nil && !isApplyPatchToolArgumentFault(err) && !shouldSkipCredentialCooldown(rerr) && !isModelSupportResultError(rerr) &&
-		(isCodexTransientStatus(rerr) || isCodexTurnRateLimit(Result{Error: rerr}) || isCodexRouteRateLimit(rerr))
+		(isCodexTransientStatus(rerr) || isTransientRateLimitResultError(rerr) || isCodexTurnRateLimit(Result{Error: rerr}))
 }
 
 func hasCodexRetryAfterHint(err error, provider string, auth *Auth) bool {

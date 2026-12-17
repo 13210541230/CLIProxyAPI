@@ -466,3 +466,27 @@ func TestServiceManagementRoutes(t *testing.T) {
 		t.Fatalf("GET state status = %d body=%s", response.StatusCode, response.Body)
 	}
 }
+
+func TestPoolRetryUsesSparePrimaryWithoutMovingSession(t *testing.T) {
+	policy := mustPolicy(t, []Pool{{ID: "main", Name: "Main", Enabled: true}, {ID: "other", Name: "Other", Enabled: true}},
+		[]Member{{PoolID: "main", AuthID: "a", Enabled: true}, {PoolID: "main", AuthID: "b", Enabled: true}, {PoolID: "other", AuthID: "c", Enabled: true}},
+		[]Binding{{APIKeyHash: "abcd1234", PoolID: "main", CrossPoolExempt: true}})
+	svc := newLayeredService(t, true, &policy)
+	req := schedulerPickRequest{Provider: "codex", Options: schedulerOptions{Headers: map[string][]string{"x-session-id": {"conversation"}}, Metadata: map[string]any{metadataKeyHash: "abcd1234"}}, Candidates: []schedulerAuthCandidate{oauthCandidate("a", 0)}}
+	if got := svc.Pick(req); got.AuthID != "a" {
+		t.Fatalf("original: %+v", got)
+	}
+	req.Options.Metadata["pool_retry_source_auth"] = "a"
+	req.Candidates = []schedulerAuthCandidate{oauthCandidate("c", 10), oauthCandidate("a", 0), oauthCandidate("b", 0)}
+	if got := svc.Pick(req); got.AuthID != "b" {
+		t.Fatalf("retry: %+v", got)
+	}
+	req.Candidates = req.Candidates[:2]
+	if got := svc.Pick(req); got.Decision != "reject" {
+		t.Fatalf("no spare: %+v", got)
+	}
+	delete(req.Options.Metadata, "pool_retry_source_auth")
+	if got := svc.Pick(req); got.AuthID != "a" {
+		t.Fatalf("session moved: %+v", got)
+	}
+}

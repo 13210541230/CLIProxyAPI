@@ -1,0 +1,71 @@
+diff --git a/src/components/quota/QuotaCard.modelTrace.test.tsx b/src/components/quota/QuotaCard.modelTrace.test.tsx
+index 0f603a7..27331be 100644
+--- a/src/components/quota/QuotaCard.modelTrace.test.tsx
++++ b/src/components/quota/QuotaCard.modelTrace.test.tsx
+@@ -21,3 +21,26 @@ describe('QuotaCard independent status slot', () => {
+     await act(async () => renderer!.unmount());
+   });
+ });
++
++describe('Codex recent success rate', () => {
++  it.each([
++    [100, 0, '--success-color', '100.00%'],
++    [99, 1, '--warning-color', '99.00%'],
++    [95, 5, '--warning-color', '95.00%'],
++    [94, 6, '--danger-color', '94.00%'],
++    [0, 0, '--text-secondary', '\u2014'],
++  ] as const)('colors %d successes and %d failures', async (success, failed, color, expected) => {
++    let renderer: ReactTestRenderer;
++    await act(async () => {
++      renderer = create(createElement(QuotaCard, {
++        item: { name: 'test.json', type: 'codex', recent_requests: [{ success, failed }] },
++        resolvedTheme: 'light', i18nPrefix: 'codex_quota', cardClassName: '',
++        defaultType: 'codex', renderQuotaItems: () => null,
++      }));
++    });
++    const badge = renderer!.root.find(node => node.type === 'div' && node.props.style?.fontWeight === 600);
++    expect(badge.props.style.color).toContain(color);
++    expect(badge.children.join('')).toContain(expected);
++    await act(async () => renderer!.unmount());
++  });
++});
+diff --git a/src/components/quota/QuotaCard.tsx b/src/components/quota/QuotaCard.tsx
+index d9eed90..331ac10 100644
+--- a/src/components/quota/QuotaCard.tsx
++++ b/src/components/quota/QuotaCard.tsx
+@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
+ import type { ReactElement, ReactNode } from 'react';
+ import type { TFunction } from 'i18next';
+ import type { AuthFileItem, ResolvedTheme, ThemeColors } from '@/types';
++import { sumRecentRequests } from '@/utils/recentRequests';
+ import { TYPE_COLORS } from '@/utils/quota';
+ import styles from '@/pages/QuotaPage.module.scss';
+ 
+@@ -92,6 +93,14 @@ export function QuotaCard<TState extends QuotaStatusState>({
+   const { t } = useTranslation();
+ 
+   const displayType = item.type || item.provider || defaultType;
++  const recent = sumRecentRequests(item.recent_requests ?? item.recentRequests ?? []);
++  const total = recent.success + recent.failure;
++  const rate = total > 0 ? recent.success / total : null;
++  const rateColor =
++    rate === null ? 'var(--text-secondary)' :
++    rate > 0.99 ? 'var(--success-color, #27833c)' :
++    rate >= 0.95 ? 'var(--warning-color, #ae6500)' :
++    'var(--danger-color, #c83a37)';
+   const typeColorSet = TYPE_COLORS[displayType] || TYPE_COLORS.unknown;
+   const typeColor: ThemeColors =
+     resolvedTheme === 'dark' && typeColorSet.dark ? typeColorSet.dark : typeColorSet.light;
+@@ -155,6 +164,12 @@ export function QuotaCard<TState extends QuotaStatusState>({
+         <span className={styles.fileName}>{item.name}</span>
+       </div>
+ 
++      {displayType.toLowerCase() === 'codex' && (
++        <div style={{ color: rateColor, fontWeight: 600 }}>
++          {t('ai_providers.recent_requests')} / {t('dashboard.success_rate')}{' '}
++          {rate === null ? '\u2014' : `${(rate * 100).toFixed(2)}% (${recent.success}/${total})`}
++        </div>
++      )}
+       {statusContent}
+       <div className={styles.quotaSection}>
+         {quotaStatus === 'loading' ? (

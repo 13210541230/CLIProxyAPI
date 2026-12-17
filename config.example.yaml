@@ -262,7 +262,7 @@ routing:
     # immediate retries on that credential are skipped even if cooldown is globally disabled.
     transient-error-cooldown-seconds: 0
     # Local cooldown for a Codex route rejection without an upstream hint.
-    route-rate-limit-cooldown-seconds: 30
+    route-rate-limit-cooldown-seconds: 1
 
 # Shared request/response behavior.
 requests:

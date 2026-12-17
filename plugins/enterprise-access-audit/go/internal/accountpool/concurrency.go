@@ -270,6 +270,8 @@ func (e *Engine) pick(request schedulerPickRequest, strict bool, selection *pool
 	e.mu.Lock()
 	e.pruneLocked(now)
 
+	retrySource := metadataString(request.Options.Metadata, "pool_retry_source_auth")
+	primaryRetry := selection != nil && retrySource != ""
 	loads := make([]candidateLoad, 0, len(request.Candidates))
 	seen := make(map[string]struct{}, len(request.Candidates))
 	for _, candidate := range request.Candidates {
@@ -286,6 +288,12 @@ func (e *Engine) pick(request schedulerPickRequest, strict bool, selection *pool
 		reserved := len(e.reserved[authID])
 		activeLoad := e.active[authID] + e.waiting[authID] + reserved
 		windowUse := e.windowCountLocked(authID, now)
+		if primaryRetry {
+			_, member := selection.primary[authID]
+			if !member || authID == retrySource || e.waiting[authID] > 0 || (limit.Max > 0 && activeLoad >= limit.Max) || (limit.Max15s > 0 && windowUse+reserved >= limit.Max15s) {
+				continue
+			}
+		}
 		load := uint64(activeLoad + windowUse)
 		var pressure uint64
 		if limit.Max > 0 {
@@ -304,7 +312,7 @@ func (e *Engine) pick(request schedulerPickRequest, strict bool, selection *pool
 	}
 
 	sessionKey := ""
-	if e.cfg.Session != nil {
+	if !primaryRetry && e.cfg.Session != nil {
 		sessionKey = e.cfg.Session(request)
 	}
 	if sessionKey != "" {
