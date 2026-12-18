@@ -1090,7 +1090,22 @@ func (m *Manager) pickViaPluginScheduler(ctx context.Context, scheduler PluginSc
 		Options:    schedulerOptions(opts),
 		Candidates: schedulerAuthCandidates(candidates),
 	}
+	if lease, _ := ctx.Value(leaseKey{}).(*executionLease); lease != nil && m.CodexAccountProtectionEnabled(providers) {
+		busy := map[string]any{}
+		for _, c := range req.Candidates {
+			if _, ok := m.accountExecutions.Load(c.ID); ok {
+				busy[c.ID] = true
+			}
+		}
+		if req.Options.Metadata == nil {
+			req.Options.Metadata = map[string]any{}
+		}
+		req.Options.Metadata["pool_busy_accounts"] = busy
+	}
 	resp, handled, errPick := scheduler.PickAuth(ctx, req)
+	if errPick != nil && len(resp.QueueBusy) > 0 && ctx.Value(leaseKey{}) != nil && m.CodexAccountProtectionEnabled(providers) {
+		return nil, true, &busyPick{resp}
+	}
 	if errPick != nil {
 		// The pick failed before any credential was chosen, so no executor will
 		// publish a usage record for this request; do it here to keep the
@@ -1130,6 +1145,21 @@ func (m *Manager) pickViaPluginScheduler(ctx context.Context, scheduler PluginSc
 	strategy, okStrategy := builtinSchedulerStrategy(resp.DelegateBuiltin)
 	if !okStrategy {
 		return nil, false, nil
+	}
+	if busy, _ := req.Options.Metadata["pool_busy_accounts"].(map[string]any); len(busy) > 0 && ctx.Value(leaseKey{}) != nil {
+		free := maps.Clone(tried)
+		if free == nil {
+			free = map[string]struct{}{}
+		}
+		var ids []string
+		for id := range busy {
+			free[id] = struct{}{}
+			ids = append(ids, id)
+		}
+		if len(ids) == len(req.Candidates) {
+			return nil, true, &busyPick{pluginapi.SchedulerPickResponse{QueueBusy: ids}}
+		}
+		tried = free
 	}
 	selected, handledBuiltin, errBuiltin := m.pickViaBuiltinScheduler(ctx, strategy, providerKey, providers, model, opts, tried)
 	if errBuiltin == nil && handledBuiltin && selected != nil {

@@ -257,7 +257,8 @@ type Manager struct {
 	persistLocks sync.Map
 	// authMutationLocks coordinate credential mutations without blocking unrelated readers.
 	authMutationLocks      sync.Map
-	accountExecutions      sync.Map // Auth ID to a channel closed after execution and cooldown publication.
+	accountExecutions      sync.Map
+	dispatch               dispatchQueue
 	metadataPersistCancels sync.Map
 	metadataSaveGate       sync.Map
 	// authLoadGate allows concurrent credential transactions, but excludes whole-store reloads.

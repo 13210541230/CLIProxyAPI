@@ -642,6 +642,12 @@ const (
 // SchedulerPickResponse returns a scheduler plugin routing decision.
 type SchedulerPickResponse struct {
 	// CooldownScope identifies the rejected policy targets for host-side diagnosis only.
+	QueuePool     string
+	QueueSeconds  int
+	QueueMax      int
+	QueueKeyMax   int
+	QueueOff      bool
+	QueueBusy     []string
 	CooldownScope []string `json:",omitempty"`
 	// Decision is the structured routing decision. Empty preserves legacy behavior
 	// for non-exclusive schedulers only.
@@ -674,6 +680,12 @@ type SchedulerPickResponse struct {
 // UnmarshalJSON supports both Go struct field names and snake_case field names.
 func (r *SchedulerPickResponse) UnmarshalJSON(data []byte) error {
 	type rawResponse struct {
+		QueuePool        string
+		QueueSeconds     int
+		QueueMax         int
+		QueueKeyMax      int
+		QueueOff         bool
+		QueueBusy        []string
 		CooldownScope    []string
 		AltCooldownScope []string           `json:"cooldown_scope"`
 		Decision         *SchedulerDecision `json:"Decision"`
@@ -703,6 +715,12 @@ func (r *SchedulerPickResponse) UnmarshalJSON(data []byte) error {
 	if errUnmarshal := json.Unmarshal(data, &raw); errUnmarshal != nil {
 		return errUnmarshal
 	}
+	r.QueuePool = raw.QueuePool
+	r.QueueSeconds = raw.QueueSeconds
+	r.QueueMax = raw.QueueMax
+	r.QueueKeyMax = raw.QueueKeyMax
+	r.QueueOff = raw.QueueOff
+	r.QueueBusy = raw.QueueBusy
 	r.CooldownScope = raw.CooldownScope
 	if r.CooldownScope == nil {
 		r.CooldownScope = raw.AltCooldownScope
@@ -1432,6 +1450,7 @@ const (
 
 // RequestCompletion describes the terminal state of an intercepted request.
 type RequestCompletion struct {
+	Stages         map[string]int64
 	RequestID      string
 	TraceID        string
 	SourceFormat   string

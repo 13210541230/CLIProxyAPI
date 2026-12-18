@@ -18,12 +18,16 @@ const ProviderBasisPoints = "oai-basispoints"
 
 // Pool is one department account pool.
 type Pool struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Provider    string `json:"provider"`
-	Enabled     bool   `json:"enabled"`
-	CreatedAtMS int64  `json:"createdAtMs"`
-	UpdatedAtMS int64  `json:"updatedAtMs"`
+	QueueOff     bool   `json:"queueOff,omitempty"`
+	QueueSeconds int    `json:"queueSeconds,omitempty"`
+	QueueMax     int    `json:"queueMax,omitempty"`
+	QueueKeyMax  int    `json:"queueKeyMax,omitempty"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Provider     string `json:"provider"`
+	Enabled      bool   `json:"enabled"`
+	CreatedAtMS  int64  `json:"createdAtMs"`
+	UpdatedAtMS  int64  `json:"updatedAtMs"`
 }
 
 // Member binds one auth credential to a pool with a selection priority.
@@ -80,6 +84,10 @@ func Normalize(p Policy) (Policy, error) {
 
 	poolIDs := make(map[string]struct{}, len(p.Pools))
 	for i := range p.Pools {
+		q := p.Pools[i]
+		if q.QueueSeconds < 0 || q.QueueSeconds > 300 || q.QueueMax < 0 || q.QueueMax > 200 || q.QueueKeyMax < 0 || q.QueueKeyMax > 200 {
+			return Policy{}, errors.New("invalid pool queue limits")
+		}
 		p.Pools[i].ID = strings.TrimSpace(p.Pools[i].ID)
 		p.Pools[i].Name = strings.TrimSpace(p.Pools[i].Name)
 		if p.Pools[i].ID == "" || p.Pools[i].Name == "" {

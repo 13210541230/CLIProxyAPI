@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 	"net/http"
 	"strconv"
 	"strings"
@@ -155,6 +156,7 @@ type transientPendingResult struct {
 }
 
 type transientRequestScope struct {
+	queueWait    time.Duration
 	poolAccounts []string
 	mu           sync.Mutex
 	pending      map[transientRequestKey]transientPendingResult
@@ -414,29 +416,35 @@ func (m *Manager) acquireAccountExecution(ctx context.Context, auth *Auth, model
 	if auth == nil || auth.AuthKind() != AuthKindOAuth || !m.CodexAccountProtectionEnabled([]string{auth.Provider}) {
 		return nil, nil
 	}
-	done := make(chan struct{})
-	for {
-		if err := ctx.Err(); err != nil {
+	start := time.Now()
+	defer func() { usage.Stage(ctx, "lock_ms", time.Since(start), "") }()
+	var release func()
+	if lease, _ := ctx.Value(leaseKey{}).(*executionLease); lease != nil && lease.id == auth.ID && lease.release != nil {
+		release = lease.release
+		lease.release = nil
+	} else {
+		err := m.dispatch.wait(ctx, "", func() (*busyPick, error) {
+			release = m.reserveExecution(auth.ID)
+			if release != nil {
+				return nil, nil
+			}
+			b := &busyPick{}
+			b.response.QueueBusy = []string{auth.ID}
+			return b, nil
+		})
+		if err != nil {
 			return nil, err
 		}
-		occupied, loaded := m.accountExecutions.LoadOrStore(auth.ID, done)
-		if !loaded {
-			release := func() {
-				m.accountExecutions.Delete(auth.ID)
-				close(done)
-			}
-			if err := m.accountFreezeBeforeDispatch(auth, model); err != nil {
-				release()
-				return nil, err
-			}
-			return release, nil
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-occupied.(chan struct{}):
-		}
 	}
+	if err := ctx.Err(); err != nil {
+		release()
+		return nil, err
+	}
+	if err := m.accountFreezeBeforeDispatch(auth, model); err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
 }
 
 // Recheck the live account after admission. The selection snapshot can predate

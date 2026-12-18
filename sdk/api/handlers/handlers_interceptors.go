@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 	"maps"
 	"net/http"
 	"strconv"
@@ -122,6 +123,7 @@ type requestLifecycleTracker struct {
 }
 
 func (h *BaseAPIHandler) newRequestLifecycleTracker(ctx context.Context, sourceFormat, model, requestedModel string, stream bool, metadata map[string]any, skipPluginID string) *requestLifecycleTracker {
+	ctx = usage.WithStages(ctx)
 	requestID := uuid.NewString()
 	traceID := logging.GetRequestID(ctx)
 	return &requestLifecycleTracker{
@@ -164,6 +166,7 @@ func (t *requestLifecycleTracker) completeWithFailureDetails(outcome pluginapi.R
 		completion.ErrorType = details.typeID
 		completion.ErrorSummary = details.summary
 		completion.CompletedAt = time.Now()
+		completion.Stages = usage.Stages(t.ctx, completion.CompletedAt.Sub(completion.StartedAt))
 		if err != nil {
 			completion.Error = err.Error()
 			if seconds, parseErr := strconv.ParseInt(coreauth.SafeResponseHeaders(err).Get("Retry-After"), 10, 64); parseErr == nil && seconds > 0 && seconds <= int64((1<<63-1)/time.Second) {

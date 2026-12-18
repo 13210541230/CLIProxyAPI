@@ -39,6 +39,7 @@ type SettingsPatch struct {
 
 // AuditRecord is the bounded text-only record schema reserved for T2/T3.
 type AuditRecord struct {
+	Stages                map[string]int64 `json:"stages,omitempty"`
 	Limit                 *model.LimitAudit
 	ID                    int64
 	KeyHash               string

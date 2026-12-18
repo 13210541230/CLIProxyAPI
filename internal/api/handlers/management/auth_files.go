@@ -724,6 +724,9 @@ func (h *Handler) buildAuthFileEntryLocked(auth *coreauth.Auth, quota authFileQu
 	}
 	entry["success"] = auth.Success
 	entry["failed"] = auth.Failed
+	if h != nil && h.authManager != nil {
+		entry["dispatch_load"] = h.authManager.DispatchLoad(auth.ID)
+	}
 	entry["recent_requests"] = auth.RecentRequestsSnapshot(time.Now())
 	entry["quota"] = quotaObservationPayloadForProvider(auth.Provider, auth.Quota)
 	if modelQuotas := modelQuotaObservationPayload(auth.Provider, auth.ModelStates); len(modelQuotas) > 0 {

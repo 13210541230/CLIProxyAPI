@@ -496,3 +496,25 @@ func TestPoolRetryUsesSparePrimaryWithoutMovingSession(t *testing.T) {
 		t.Fatalf("session moved: %+v", got)
 	}
 }
+
+func TestDispatchBusyPoolScope(t *testing.T) {
+	policy := mustPolicy(t, []Pool{{ID: "main", Name: "Main", Enabled: true, QueueSeconds: 12}}, []Member{{PoolID: "main", AuthID: "a", Enabled: true}, {PoolID: "main", AuthID: "b", Enabled: true}}, []Binding{{APIKeyHash: "abcd1234", PoolID: "main"}})
+	svc := newLayeredService(t, true, &policy)
+	req := schedulerPickRequest{Provider: "codex", Options: schedulerOptions{Headers: map[string][]string{"x-session-id": {"first"}}, Metadata: map[string]any{metadataKeyHash: "abcd1234"}}, Candidates: []schedulerAuthCandidate{oauthCandidate("a", 0)}}
+	if svc.Pick(req).AuthID != "a" {
+		t.Fatal("first binding")
+	}
+	req.Options.Metadata["pool_busy_accounts"] = map[string]any{"a": true, "c": true}
+	req.Candidates = append(req.Candidates, oauthCandidate("b", 0), oauthCandidate("c", 0))
+	if r := svc.Pick(req); r.QueuePool != "main" || r.QueueSeconds != 12 || len(r.QueueBusy) != 1 || r.QueueBusy[0] != "a" {
+		t.Fatalf("bound: %+v", r)
+	}
+	req.Options.Headers["x-session-id"] = []string{"second"}
+	if r := svc.Pick(req); r.AuthID != "b" {
+		t.Fatalf("new: %+v", r)
+	}
+	req.Candidates = nil
+	if r := svc.Pick(req); len(r.QueueBusy) != 0 {
+		t.Fatalf("frozen: %+v", r)
+	}
+}

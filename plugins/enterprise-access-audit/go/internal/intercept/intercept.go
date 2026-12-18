@@ -51,6 +51,7 @@ type Request struct {
 
 // Completion mirrors the public lifecycle completion envelope.
 type Completion struct {
+	Stages            map[string]int64
 	RequestID         string `json:"RequestID"`
 	TraceID           string `json:"TraceID"`
 	SourceFormat      string `json:"SourceFormat"`
@@ -228,7 +229,7 @@ func (h *Handler) Complete(ctx context.Context, completion Completion) error {
 			return fmt.Errorf("load policy for completion: %w", errPolicy)
 		}
 		return active.FinalizeAudit(ctx, store.AuditRecord{
-			Limit:        limit,
+			Stages: completion.Stages, Limit: limit,
 			KeyHash:      keyHash,
 			Model:        firstModel(completion.Model, completion.RequestedModel),
 			SourceFormat: completion.SourceFormat,

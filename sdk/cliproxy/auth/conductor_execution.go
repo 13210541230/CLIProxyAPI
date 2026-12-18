@@ -785,6 +785,8 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 	var lastAuthID string
 	var lastErr error
 	var upstreamErr error
+	ctx, lease := withLease(ctx)
+	defer lease.clear()
 	var releaseAccount func()
 	defer func() {
 		if releaseAccount != nil {
@@ -792,6 +794,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 		}
 	}()
 	for {
+		lease.clear()
 		if releaseAccount != nil {
 			releaseAccount()
 			releaseAccount = nil
@@ -815,7 +818,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 			pickOpts = withHomeAuthCount(pickOpts, homeAuthCount)
 			pickOpts = withHomeExcludedAuthIDs(pickOpts, tried)
 		}
-		auth, executor, provider, errPick := m.pickNextMixed(ctx, providers, routeModel, pickOpts, tried)
+		auth, executor, provider, errPick := m.pickForExecution(ctx, providers, routeModel, pickOpts, tried)
 		if errPick != nil {
 			if shouldReturnLastErrorOnPickFailure(homeMode, lastErr, errPick) {
 				return cliproxyexecutor.Response{}, preferredExecutionAttemptError(lastErr, upstreamErr)
@@ -1123,6 +1126,8 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 	var lastAuthID string
 	var lastErr error
 	var upstreamErr error
+	ctx, lease := withLease(ctx)
+	defer lease.clear()
 	var releaseAccount func()
 	defer func() {
 		if releaseAccount != nil {
@@ -1130,6 +1135,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 		}
 	}()
 	for {
+		lease.clear()
 		if releaseAccount != nil {
 			releaseAccount()
 			releaseAccount = nil
@@ -1153,7 +1159,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 			pickOpts = withHomeAuthCount(pickOpts, homeAuthCount)
 			pickOpts = withHomeExcludedAuthIDs(pickOpts, tried)
 		}
-		auth, executor, provider, errPick := m.pickNextMixed(ctx, providers, routeModel, pickOpts, tried)
+		auth, executor, provider, errPick := m.pickForExecution(ctx, providers, routeModel, pickOpts, tried)
 		if errPick != nil {
 			if shouldReturnLastErrorOnPickFailure(homeMode, lastErr, errPick) {
 				return cliproxyexecutor.Response{}, preferredExecutionAttemptError(lastErr, upstreamErr)
@@ -1464,7 +1470,10 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 	var lastErr error
 	var upstreamErr error
 	var roundTiming homeRetryRoundTiming
+	ctx, lease := withLease(ctx)
+	defer lease.clear()
 	for {
+		lease.clear()
 		allowSameAuthRetry := homeMode && homeSameAuthRetryPending && lastHomeAuthID != "" && homeSameAuthRetries[lastHomeAuthID] == 0
 		opts.Metadata = cloneRequestMetadata(opts.Metadata)
 		pickOpts := opts
@@ -1503,7 +1512,7 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 				provider = selection.Provider
 			}
 		} else {
-			auth, executor, provider, errPick = m.pickNextMixed(ctx, providers, routeModel, pickOpts, tried)
+			auth, executor, provider, errPick = m.pickForExecution(ctx, providers, routeModel, pickOpts, tried)
 		}
 		if errPick != nil {
 			preferredErr := preferredExecutionAttemptError(lastErr, upstreamErr)

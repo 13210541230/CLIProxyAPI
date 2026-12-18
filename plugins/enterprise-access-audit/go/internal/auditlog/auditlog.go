@@ -26,6 +26,7 @@ const auditDateLayout = "20060102"
 
 // Record is one finalized or in-flight audit entry stored as JSONL.
 type Record struct {
+	Stages                map[string]int64  `json:"stages,omitempty"`
 	Limit                 *model.LimitAudit `json:"client_limit,omitempty"`
 	ID                    int64             `json:"id"`
 	KeyHash               string            `json:"key_hash"`

@@ -316,12 +316,28 @@ func (s *Service) Pick(request SchedulerPickRequest) SchedulerPickResponse {
 // registration keeps serving requests instead of failing closed.
 func (s *Service) pickOAuthLayer(request SchedulerPickRequest, candidates []schedulerAuthCandidate) (*SchedulerPickResponse, bool) {
 	scoped := request
-	scoped.Candidates = candidates
+	busy, _ := request.Options.Metadata["pool_busy_accounts"].(map[string]any)
+	waiting := map[string]bool{}
+	scoped.Candidates = nil
+	for _, c := range candidates {
+		if busy[c.ID] == true {
+			waiting[c.ID] = true
+		} else {
+			scoped.Candidates = append(scoped.Candidates, c)
+		}
+	}
 	caller := callerNamespace(request.Options.Metadata)
 	globalPick := func(namespace string) *SchedulerPickResponse {
 		scoped = withSessionNamespace(scoped, namespace)
 		if authID := s.engine.Pick(scoped); authID != "" {
 			resp := selected(authID)
+			return &resp
+		}
+		if len(waiting) > 0 {
+			resp := reject("account_pool_unavailable", 503, true, "accounts occupied")
+			for id := range waiting {
+				resp.QueueBusy = append(resp.QueueBusy, id)
+			}
 			return &resp
 		}
 		return nil
@@ -392,7 +408,7 @@ func (s *Service) pickOAuthLayer(request SchedulerPickRequest, candidates []sche
 	// after exemption revocation. New-session permissions are checked inside
 	// the engine, under the same lock as account reservation.
 	filtered := make([]schedulerAuthCandidate, 0, len(candidates))
-	for _, candidate := range candidates {
+	for _, candidate := range scoped.Candidates {
 		if _, ok := allowed[candidate.ID]; ok {
 			filtered = append(filtered, candidate)
 		}
@@ -409,6 +425,29 @@ func (s *Service) pickOAuthLayer(request SchedulerPickRequest, candidates []sche
 			resp.CooldownScope = append(resp.CooldownScope, id)
 		}
 		return &resp, poolRetry
+	}
+	if len(waiting) > 0 {
+		targets := scope
+		if decline == "account_pool_no_candidates" {
+			targets = nil
+			for id := range primary {
+				targets = append(targets, id)
+			}
+		}
+		resp := reject("account_pool_unavailable", 503, true, "eligible pool accounts occupied")
+		for _, id := range targets {
+			if waiting[id] && id != metadataString(request.Options.Metadata, "pool_retry_source_auth") {
+				resp.QueueBusy = append(resp.QueueBusy, id)
+			}
+		}
+		if len(resp.QueueBusy) > 0 {
+			resp.QueuePool = poolID
+			resp.QueueSeconds = pool.QueueSeconds
+			resp.QueueOff = pool.QueueOff
+			resp.QueueMax = pool.QueueMax
+			resp.QueueKeyMax = pool.QueueKeyMax
+			return &resp, poolRetry
+		}
 	}
 	if decline == "account_busy" {
 		resp := reject("account_busy", http.StatusServiceUnavailable, true, "bound account is saturated; deferring to the api-key provider if configured")
