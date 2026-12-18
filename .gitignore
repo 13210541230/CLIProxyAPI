@@ -6,6 +6,12 @@ cli-proxy-api
 /build/management-*.html
 /build/*.exe~
 
+# Local suite builds, staged Manager source and one-off quota checks
+/build/account-protection/
+/build/manager-6b40df1/
+/build/check-panel-freeze.py
+/build/quota-freeze-edit.py
+
 # Configuration
 config.yaml
 .env
