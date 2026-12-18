@@ -89,6 +89,7 @@ const (
 
 var (
 	pluginState       = state.New()
+	keyLimiter        intercept.KeyLimiter
 	handlerMu         sync.RWMutex
 	handler           *intercept.Handler
 	managementHandler *management.Handler
@@ -357,6 +358,7 @@ func configure(raw []byte) error {
 	}
 	handlerMu.Lock()
 	handler = intercept.New(pluginState, cfg)
+	handler.Limits = &keyLimiter
 	managementHandler = management.New(pluginState, cfg)
 	handlerMu.Unlock()
 	return nil
@@ -500,6 +502,7 @@ func interceptRequest(raw []byte, afterAuth bool) ([]byte, error) {
 			return okEnvelope(*rejected)
 		}
 	}
+	request.AfterAuth = afterAuth
 	result, errIntercept := active.Intercept(context.Background(), request)
 	if errIntercept != nil {
 		return nil, errIntercept
@@ -672,16 +675,18 @@ func complete(raw []byte) ([]byte, error) {
 	if active == nil {
 		return nil, state.ErrUnavailable
 	}
+	var basisErr error
 	if basispointsSvc != nil {
-		if _, errComplete := basispointsSvc.Handle("request.complete", raw); errComplete != nil {
-			return nil, errComplete
-		}
+		_, basisErr = basispointsSvc.Handle("request.complete", raw)
 	}
 	if svc := pluginState.AccountPool(); svc != nil {
 		svc.Complete(request.RequestID)
 	}
 	if errComplete := active.Complete(context.Background(), request); errComplete != nil {
 		return nil, errComplete
+	}
+	if basisErr != nil {
+		return nil, basisErr
 	}
 	return okEnvelope(struct{}{})
 }

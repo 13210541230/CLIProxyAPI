@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/plugins/enterprise-access-audit/go/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/plugins/enterprise-access-audit/go/internal/cyberpolicy"
@@ -30,6 +31,7 @@ var (
 
 // Request mirrors the public interceptor envelope without importing CPA's root module.
 type Request struct {
+	AfterAuth             bool           `json:"-"`
 	RequestID             string         `json:"RequestID"`
 	TraceID               string         `json:"TraceID"`
 	SourceFormat          string         `json:"SourceFormat"`
@@ -80,6 +82,7 @@ type Response struct {
 
 // Handler applies phase-1 scope, policy enforcement, extraction, and lifecycle correlation.
 type Handler struct {
+	Limits  *KeyLimiter
 	state   *state.Manager
 	cfg     config.Config
 	skipMu  sync.Mutex
@@ -88,14 +91,14 @@ type Handler struct {
 
 // New creates a request handler using T1's validated defaults.
 func New(manager *state.Manager, cfg config.Config) *Handler {
-	return &Handler{state: manager, cfg: cfg, skipped: make(map[string]struct{})}
+	return &Handler{Limits: &KeyLimiter{}, state: manager, cfg: cfg, skipped: make(map[string]struct{})}
 }
 
 // Intercept performs the same policy check at both before-auth and after-auth stages.
 func (h *Handler) Intercept(ctx context.Context, req Request) (Response, error) {
 	response := Response{Headers: req.Headers, Body: req.Body}
-	path, ok := phaseOnePath(req.SourceFormat, req.Metadata)
-	if !ok || req.RequestID == "" {
+	path, auditPath := phaseOnePath(req.SourceFormat, req.Metadata)
+	if req.RequestID == "" {
 		return response, nil
 	}
 	keyHash, errHash := metadataHash(req.Metadata)
@@ -113,6 +116,7 @@ func (h *Handler) Intercept(ctx context.Context, req Request) (Response, error) 
 	}
 	modelName := firstModel(req.Model, req.RequestedModel)
 	var denied bool
+	var limit model.Limit
 	errStore := h.state.WithStore(ctx, func(active *store.Store) error {
 		settings, errSettings := active.GetSettings(ctx, store.SettingsFromConfig(h.cfg))
 		if errSettings != nil {
@@ -121,6 +125,13 @@ func (h *Handler) Intercept(ctx context.Context, req Request) (Response, error) 
 		policy, errPolicy := active.GetPolicyWithDefault(ctx, keyHash, settings.DefaultAuditEnabled)
 		if errPolicy != nil {
 			return fmt.Errorf("load policy: %w", errPolicy)
+		}
+		limit = settings.Limit
+		if policy.Limit.Mode != "" {
+			limit = policy.Limit
+		}
+		if !auditPath {
+			return nil
 		}
 		denied = deniedModel(policy, req.RequestedModel) || deniedModel(policy, req.Model)
 		if !settings.AuditEnabled {
@@ -158,11 +169,21 @@ func (h *Handler) Intercept(ctx context.Context, req Request) (Response, error) 
 	if denied {
 		return rejectedResponse(), nil
 	}
+	if !req.AfterAuth {
+		scope, _ := metadataString(req.Metadata, "caller_scope")
+		if scope == "" {
+			scope = keyHash
+		}
+		if code := h.Limits.acquire(ctx, scope, req.RequestID, limit); code != "" {
+			return limitRejection(code), nil
+		}
+	}
 	return response, nil
 }
 
 // Complete finalizes an existing draft and records terminal outcomes without request bodies.
 func (h *Handler) Complete(ctx context.Context, completion Completion) error {
+	limit := h.Limits.finish(completion.RequestID, completion.Outcome == "succeeded" && completion.StatusCode == http.StatusOK)
 	_, ok := phaseOnePath(completion.SourceFormat, completion.Metadata)
 	if !ok || completion.RequestID == "" {
 		return nil
@@ -187,6 +208,13 @@ func (h *Handler) Complete(ctx context.Context, completion Completion) error {
 		}
 	}
 	errorCode, errorType, errorSummary := safeCompletionErrorDetails(completion)
+	if limit != nil && strings.HasPrefix(limit.Decision, "client_key_") {
+		errorCode = limit.Decision
+		errorType = "rate_limit_error"
+		errorSummary = "当前 API Key 请求过于频繁，请在 5 秒后重试。"
+		completion.RetryAfterSeconds = 5
+		completion.RetryAt = time.Now().Add(5 * time.Second).UTC().Format(time.RFC3339Nano)
+	}
 	return h.state.WithStore(ctx, func(active *store.Store) error {
 		settings, errSettings := active.GetSettings(ctx, store.SettingsFromConfig(h.cfg))
 		if errSettings != nil {
@@ -200,6 +228,7 @@ func (h *Handler) Complete(ctx context.Context, completion Completion) error {
 			return fmt.Errorf("load policy for completion: %w", errPolicy)
 		}
 		return active.FinalizeAudit(ctx, store.AuditRecord{
+			Limit:        limit,
 			KeyHash:      keyHash,
 			Model:        firstModel(completion.Model, completion.RequestedModel),
 			SourceFormat: completion.SourceFormat,

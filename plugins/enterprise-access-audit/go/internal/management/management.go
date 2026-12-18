@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -222,10 +223,11 @@ func allowedMethods(path string) string {
 }
 
 type policyResponse struct {
-	KeyHash      string   `json:"key_hash"`
-	DeniedModels []string `json:"denied_models"`
-	AuditEnabled bool     `json:"audit_enabled"`
-	UpdatedAt    int64    `json:"updated_at"`
+	Limit        model.Limit `json:"client_limit,omitempty"`
+	KeyHash      string      `json:"key_hash"`
+	DeniedModels []string    `json:"denied_models"`
+	AuditEnabled bool        `json:"audit_enabled"`
+	UpdatedAt    int64       `json:"updated_at"`
 }
 
 func (h *Handler) resourceUI() ManagementResponse {
@@ -259,18 +261,21 @@ func (h *Handler) listPolicies(ctx context.Context, query url.Values) Management
 		if denied == nil {
 			denied = []string{}
 		}
-		rows = append(rows, policyResponse{KeyHash: policy.KeyHash, DeniedModels: denied, AuditEnabled: policy.AuditEnabled, UpdatedAt: policy.UpdatedAt})
+		rows = append(rows, policyResponse{Limit: policy.Limit, KeyHash: policy.KeyHash, DeniedModels: denied, AuditEnabled: policy.AuditEnabled, UpdatedAt: policy.UpdatedAt})
 	}
 	return jsonResponse(http.StatusOK, map[string]any{"policies": rows})
 }
 
 type batchPolicyRequest struct {
+	LimitKey     string          `json:"limit_key_hash"`
+	Limit        *model.Limit    `json:"client_limit,omitempty"`
 	KeyHashes    []string        `json:"key_hashes"`
 	DeniedModels json.RawMessage `json:"denied_models"`
 	AuditEnabled json.RawMessage `json:"audit_enabled"`
 }
 
 type singlePolicyRequest struct {
+	Limit        *model.Limit    `json:"client_limit,omitempty"`
 	KeyHash      string          `json:"key_hash"`
 	DeniedModels json.RawMessage `json:"denied_models"`
 	AuditEnabled json.RawMessage `json:"audit_enabled"`
@@ -288,20 +293,39 @@ func (h *Handler) batchPolicies(ctx context.Context, body []byte) ManagementResp
 	if errHashes != nil {
 		return errorResponse(http.StatusBadRequest, "invalid_input", errHashes.Error())
 	}
-	if len(request.DeniedModels) == 0 || string(request.DeniedModels) == "null" {
-		return errorResponse(http.StatusBadRequest, "invalid_input", "denied_models must be an array")
+	if request.Limit == nil && len(request.DeniedModels) == 0 && len(request.AuditEnabled) == 0 {
+		return errorResponse(http.StatusBadRequest, "invalid_input", "at least one policy field is required")
 	}
-	models, errModels := decodeModels(request.DeniedModels)
-	if errModels != nil {
-		return errorResponse(http.StatusBadRequest, "invalid_input", errModels.Error())
+	if request.Limit != nil {
+		if err := request.Limit.Validate(); err != nil {
+			return errorResponse(http.StatusBadRequest, "invalid_input", err.Error())
+		}
+	}
+	var denied *[]string
+	if len(request.DeniedModels) > 0 {
+		models, errModels := decodeModels(request.DeniedModels)
+		if errModels != nil {
+			return errorResponse(http.StatusBadRequest, "invalid_input", errModels.Error())
+		}
+		denied = &models
 	}
 	audit, errAudit := parseOptionalBool(request.AuditEnabled, true)
 	if errAudit != nil {
 		return errorResponse(http.StatusBadRequest, "invalid_input", errAudit.Error())
 	}
+	if request.LimitKey != "" && (request.Limit == nil || !slices.Contains(hashes, request.LimitKey)) {
+		return errorResponse(http.StatusBadRequest, "invalid_input", "limit target must belong to selected keys")
+	}
 	patches := make([]model.PolicyPatch, 0, len(hashes))
 	for _, hash := range hashes {
-		patches = append(patches, model.PolicyPatch{KeyHash: hash, DeniedModels: &models, AuditEnabled: audit})
+		limit := request.Limit
+		if request.LimitKey != "" && request.LimitKey != hash {
+			if denied == nil && audit == nil {
+				continue
+			}
+			limit = nil
+		}
+		patches = append(patches, model.PolicyPatch{KeyHash: hash, Limit: limit, DeniedModels: denied, AuditEnabled: audit})
 	}
 	if errStore := h.state.WithStore(ctx, func(active *store.Store) error { return active.ReplacePolicies(ctx, patches) }); errStore != nil {
 		return storageResponse(errStore)
@@ -318,7 +342,12 @@ func (h *Handler) updatePolicy(ctx context.Context, body []byte) ManagementRespo
 	if errHash != nil {
 		return errorResponse(http.StatusBadRequest, "invalid_input", errHash.Error())
 	}
-	if len(request.DeniedModels) == 0 && len(request.AuditEnabled) == 0 {
+	if request.Limit != nil {
+		if err := request.Limit.Validate(); err != nil {
+			return errorResponse(http.StatusBadRequest, "invalid_input", err.Error())
+		}
+	}
+	if request.Limit == nil && len(request.DeniedModels) == 0 && len(request.AuditEnabled) == 0 {
 		return errorResponse(http.StatusBadRequest, "invalid_input", "at least one policy field is required")
 	}
 	var denied *[]string
@@ -338,7 +367,7 @@ func (h *Handler) updatePolicy(ctx context.Context, body []byte) ManagementRespo
 	if errAudit != nil {
 		return errorResponse(http.StatusBadRequest, "invalid_input", errAudit.Error())
 	}
-	patch := model.PolicyPatch{KeyHash: hash, DeniedModels: denied, AuditEnabled: audit}
+	patch := model.PolicyPatch{Limit: request.Limit, KeyHash: hash, DeniedModels: denied, AuditEnabled: audit}
 	if errStore := h.state.WithStore(ctx, func(active *store.Store) error { return active.ReplacePolicies(ctx, []model.PolicyPatch{patch}) }); errStore != nil {
 		return storageResponse(errStore)
 	}
@@ -446,13 +475,15 @@ func (h *Handler) deleteAudit(ctx context.Context, body []byte) ManagementRespon
 }
 
 type settingsResponse struct {
-	AuditEnabled        bool `json:"audit_enabled"`
-	RetentionDays       int  `json:"retention_days"`
-	DefaultAuditEnabled bool `json:"default_audit_enabled"`
-	MaxTextBytes        int  `json:"max_text_bytes"`
+	Limit               model.Limit `json:"client_limit,omitempty"`
+	AuditEnabled        bool        `json:"audit_enabled"`
+	RetentionDays       int         `json:"retention_days"`
+	DefaultAuditEnabled bool        `json:"default_audit_enabled"`
+	MaxTextBytes        int         `json:"max_text_bytes"`
 }
 
 type settingsRequest struct {
+	Limit               *model.Limit    `json:"client_limit,omitempty"`
 	AuditEnabled        json.RawMessage `json:"audit_enabled"`
 	RetentionDays       json.RawMessage `json:"retention_days"`
 	DefaultAuditEnabled json.RawMessage `json:"default_audit_enabled"`
@@ -469,7 +500,7 @@ func (h *Handler) getSettings(ctx context.Context) ManagementResponse {
 	if errStore != nil {
 		return storageResponse(errStore)
 	}
-	return jsonResponse(http.StatusOK, settingsResponse{AuditEnabled: settings.AuditEnabled, RetentionDays: settings.RetentionDays, DefaultAuditEnabled: settings.DefaultAuditEnabled, MaxTextBytes: settings.MaxTextBytes})
+	return jsonResponse(http.StatusOK, settingsResponse{Limit: settings.Limit, AuditEnabled: settings.AuditEnabled, RetentionDays: settings.RetentionDays, DefaultAuditEnabled: settings.DefaultAuditEnabled, MaxTextBytes: settings.MaxTextBytes})
 }
 
 func (h *Handler) updateSettings(ctx context.Context, body []byte) ManagementResponse {
@@ -477,10 +508,15 @@ func (h *Handler) updateSettings(ctx context.Context, body []byte) ManagementRes
 	if err := decodeBody(body, &request); err != nil {
 		return errorResponse(http.StatusBadRequest, "invalid_input", err.Error())
 	}
-	if len(request.AuditEnabled) == 0 && len(request.RetentionDays) == 0 && len(request.DefaultAuditEnabled) == 0 && len(request.MaxTextBytes) == 0 {
+	if request.Limit != nil {
+		if err := request.Limit.Validate(); err != nil || request.Limit.Mode == "" {
+			return errorResponse(http.StatusBadRequest, "invalid_input", "invalid default client limit")
+		}
+	}
+	if request.Limit == nil && len(request.AuditEnabled) == 0 && len(request.RetentionDays) == 0 && len(request.DefaultAuditEnabled) == 0 && len(request.MaxTextBytes) == 0 {
 		return errorResponse(http.StatusBadRequest, "invalid_input", "at least one setting is required")
 	}
-	patch := store.SettingsPatch{}
+	patch := store.SettingsPatch{Limit: request.Limit}
 	if len(request.AuditEnabled) > 0 {
 		value, err := parseRequiredBool(request.AuditEnabled)
 		if err != nil {
@@ -513,6 +549,9 @@ func (h *Handler) updateSettings(ctx context.Context, body []byte) ManagementRes
 		if err := active.UpdateSettings(ctx, patch); err != nil {
 			return err
 		}
+		if patch.RetentionDays == nil {
+			return nil
+		}
 		_, err := active.CleanupExpired(ctx, time.Now())
 		return err
 	}); errStore != nil {
@@ -522,26 +561,27 @@ func (h *Handler) updateSettings(ctx context.Context, body []byte) ManagementRes
 }
 
 type auditResponse struct {
-	ID                    int64    `json:"id"`
-	KeyHash               string   `json:"key_hash"`
-	CreatedAt             string   `json:"created_at"`
-	Model                 string   `json:"model"`
-	SourceFormat          string   `json:"source_format"`
-	RequestID             string   `json:"request_id"`
-	Outcome               string   `json:"outcome"`
-	StatusCode            int      `json:"status_code"`
-	ErrorCode             string   `json:"error_code,omitempty"`
-	ErrorType             string   `json:"error_type,omitempty"`
-	RetryAt               string   `json:"retry_at,omitempty"`
-	RetryAfterSeconds     int64    `json:"retry_after_seconds,omitempty"`
-	UpstreamAccounts      []string `json:"upstream_accounts,omitempty"`
-	ErrorSummary          string   `json:"error_summary,omitempty"`
-	Text                  string   `json:"text"`
-	TextAvailable         bool     `json:"text_available"`
-	TextUnavailableReason string   `json:"text_unavailable_reason,omitempty"`
-	TextTruncated         bool     `json:"text_truncated"`
-	SecuritySignal        string   `json:"security_signal,omitempty"`
-	SecurityMessage       string   `json:"security_message,omitempty"`
+	Limit                 *model.LimitAudit `json:"client_limit,omitempty"`
+	ID                    int64             `json:"id"`
+	KeyHash               string            `json:"key_hash"`
+	CreatedAt             string            `json:"created_at"`
+	Model                 string            `json:"model"`
+	SourceFormat          string            `json:"source_format"`
+	RequestID             string            `json:"request_id"`
+	Outcome               string            `json:"outcome"`
+	StatusCode            int               `json:"status_code"`
+	ErrorCode             string            `json:"error_code,omitempty"`
+	ErrorType             string            `json:"error_type,omitempty"`
+	RetryAt               string            `json:"retry_at,omitempty"`
+	RetryAfterSeconds     int64             `json:"retry_after_seconds,omitempty"`
+	UpstreamAccounts      []string          `json:"upstream_accounts,omitempty"`
+	ErrorSummary          string            `json:"error_summary,omitempty"`
+	Text                  string            `json:"text"`
+	TextAvailable         bool              `json:"text_available"`
+	TextUnavailableReason string            `json:"text_unavailable_reason,omitempty"`
+	TextTruncated         bool              `json:"text_truncated"`
+	SecuritySignal        string            `json:"security_signal,omitempty"`
+	SecurityMessage       string            `json:"security_message,omitempty"`
 }
 
 func auditJSON(record store.AuditRecord, maxTextBytes int) auditResponse {
@@ -550,7 +590,7 @@ func auditJSON(record store.AuditRecord, maxTextBytes int) auditResponse {
 		text = string([]byte(text)[:maxTextBytes])
 		record.TextTruncated = true
 	}
-	return auditResponse{ID: record.ID, KeyHash: record.KeyHash, CreatedAt: record.CreatedAt.UTC().Format(time.RFC3339), Model: record.Model, SourceFormat: record.SourceFormat, RequestID: record.RequestID, Outcome: record.Outcome, StatusCode: record.StatusCode, ErrorCode: record.ErrorCode, ErrorType: record.ErrorType, ErrorSummary: record.ErrorSummary, UpstreamAccounts: record.UpstreamAccounts, RetryAt: record.RetryAt, RetryAfterSeconds: record.RetryAfterSeconds, Text: text, TextAvailable: record.TextAvailable, TextUnavailableReason: record.TextUnavailableReason, TextTruncated: record.TextTruncated, SecuritySignal: record.SecuritySignal, SecurityMessage: record.SecurityMessage}
+	return auditResponse{Limit: record.Limit, ID: record.ID, KeyHash: record.KeyHash, CreatedAt: record.CreatedAt.UTC().Format(time.RFC3339), Model: record.Model, SourceFormat: record.SourceFormat, RequestID: record.RequestID, Outcome: record.Outcome, StatusCode: record.StatusCode, ErrorCode: record.ErrorCode, ErrorType: record.ErrorType, ErrorSummary: record.ErrorSummary, UpstreamAccounts: record.UpstreamAccounts, RetryAt: record.RetryAt, RetryAfterSeconds: record.RetryAfterSeconds, Text: text, TextAvailable: record.TextAvailable, TextUnavailableReason: record.TextUnavailableReason, TextTruncated: record.TextTruncated, SecuritySignal: record.SecuritySignal, SecurityMessage: record.SecurityMessage}
 }
 
 func queryHashes(query url.Values, name string) ([]string, error) {

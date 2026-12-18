@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/plugins/enterprise-access-audit/go/internal/model"
 	"github.com/router-for-me/CLIProxyAPI/v8/plugins/enterprise-access-audit/go/internal/textclean"
 )
 
@@ -25,26 +26,27 @@ const auditDateLayout = "20060102"
 
 // Record is one finalized or in-flight audit entry stored as JSONL.
 type Record struct {
-	ID                    int64     `json:"id"`
-	KeyHash               string    `json:"key_hash"`
-	CreatedAt             time.Time `json:"created_at"`
-	Model                 string    `json:"model"`
-	SourceFormat          string    `json:"source_format"`
-	RequestID             string    `json:"request_id"`
-	Outcome               string    `json:"outcome"`
-	StatusCode            int       `json:"status_code"`
-	ErrorCode             string    `json:"error_code,omitempty"`
-	ErrorType             string    `json:"error_type,omitempty"`
-	RetryAt               string    `json:"retry_at,omitempty"`
-	RetryAfterSeconds     int64     `json:"retry_after_seconds,omitempty"`
-	UpstreamAccounts      []string  `json:"upstream_accounts,omitempty"`
-	ErrorSummary          string    `json:"error_summary,omitempty"`
-	Text                  string    `json:"text"`
-	TextAvailable         bool      `json:"text_available"`
-	TextUnavailableReason string    `json:"text_unavailable_reason,omitempty"`
-	TextTruncated         bool      `json:"text_truncated"`
-	SecuritySignal        string    `json:"security_signal,omitempty"`
-	SecurityMessage       string    `json:"security_message,omitempty"`
+	Limit                 *model.LimitAudit `json:"client_limit,omitempty"`
+	ID                    int64             `json:"id"`
+	KeyHash               string            `json:"key_hash"`
+	CreatedAt             time.Time         `json:"created_at"`
+	Model                 string            `json:"model"`
+	SourceFormat          string            `json:"source_format"`
+	RequestID             string            `json:"request_id"`
+	Outcome               string            `json:"outcome"`
+	StatusCode            int               `json:"status_code"`
+	ErrorCode             string            `json:"error_code,omitempty"`
+	ErrorType             string            `json:"error_type,omitempty"`
+	RetryAt               string            `json:"retry_at,omitempty"`
+	RetryAfterSeconds     int64             `json:"retry_after_seconds,omitempty"`
+	UpstreamAccounts      []string          `json:"upstream_accounts,omitempty"`
+	ErrorSummary          string            `json:"error_summary,omitempty"`
+	Text                  string            `json:"text"`
+	TextAvailable         bool              `json:"text_available"`
+	TextUnavailableReason string            `json:"text_unavailable_reason,omitempty"`
+	TextTruncated         bool              `json:"text_truncated"`
+	SecuritySignal        string            `json:"security_signal,omitempty"`
+	SecurityMessage       string            `json:"security_message,omitempty"`
 }
 
 type Filter struct {

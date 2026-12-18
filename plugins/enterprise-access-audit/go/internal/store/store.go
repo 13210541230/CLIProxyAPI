@@ -21,6 +21,7 @@ var ErrClosed = errors.New("enterprise access audit store is closed")
 
 // Settings contains global audit control and persisted retention/text-size controls.
 type Settings struct {
+	Limit               model.Limit
 	AuditEnabled        bool
 	RetentionDays       int
 	DefaultAuditEnabled bool
@@ -29,6 +30,7 @@ type Settings struct {
 
 // SettingsPatch updates only non-nil settings fields.
 type SettingsPatch struct {
+	Limit               *model.Limit
 	AuditEnabled        *bool
 	RetentionDays       *int
 	DefaultAuditEnabled *bool
@@ -37,6 +39,7 @@ type SettingsPatch struct {
 
 // AuditRecord is the bounded text-only record schema reserved for T2/T3.
 type AuditRecord struct {
+	Limit                 *model.LimitAudit
 	ID                    int64
 	KeyHash               string
 	CreatedAt             time.Time
@@ -171,6 +174,7 @@ func (s *Store) migrate(ctx context.Context) error {
 			auth_index TEXT PRIMARY KEY NOT NULL,
 			updated_at INTEGER NOT NULL
 		);`,
+		`ALTER TABLE policies ADD COLUMN client_limit TEXT NOT NULL DEFAULT '';`,
 	}
 	for version, migration := range migrations {
 		var applied int
@@ -321,7 +325,8 @@ func (s *Store) GetPolicyWithDefault(ctx context.Context, keyHash string, defaul
 	var rawModels string
 	var auditEnabled int
 	var updatedAt int64
-	errQuery := s.db.QueryRowContext(ctx, `SELECT denied_models, audit_enabled, updated_at FROM policies WHERE key_hash = ?`, keyHash).Scan(&rawModels, &auditEnabled, &updatedAt)
+	var limit model.Limit
+	errQuery := s.db.QueryRowContext(ctx, `SELECT denied_models, audit_enabled, updated_at, client_limit FROM policies WHERE key_hash = ?`, keyHash).Scan(&rawModels, &auditEnabled, &updatedAt, &limit)
 	if errors.Is(errQuery, sql.ErrNoRows) {
 		policy := model.DefaultPolicy(keyHash)
 		policy.AuditEnabled = defaultAuditEnabled
@@ -338,7 +343,7 @@ func (s *Store) GetPolicyWithDefault(ctx context.Context, keyHash string, defaul
 	if errNormalize != nil {
 		return model.Policy{}, fmt.Errorf("normalize policy for %s: %w", keyHash, errNormalize)
 	}
-	return model.Policy{KeyHash: keyHash, DeniedModels: denied, AuditEnabled: auditEnabled != 0, UpdatedAt: updatedAt}, nil
+	return model.Policy{KeyHash: keyHash, DeniedModels: denied, AuditEnabled: auditEnabled != 0, UpdatedAt: updatedAt, Limit: limit}, nil
 }
 
 // ReplacePolicies applies all patches in one transaction and preserves omitted fields.
@@ -395,12 +400,15 @@ func (s *Store) ReplacePolicies(ctx context.Context, patches []model.PolicyPatch
 		if patch.AuditEnabled != nil {
 			current.AuditEnabled = *patch.AuditEnabled
 		}
+		if patch.Limit != nil {
+			current.Limit = *patch.Limit
+		}
 		rawModels, errMarshal := json.Marshal(current.DeniedModels)
 		if errMarshal != nil {
 			return rollback(fmt.Errorf("encode policy for %s: %w", patch.KeyHash, errMarshal))
 		}
-		if _, errExec := tx.ExecContext(ctx, `INSERT INTO policies(key_hash, denied_models, audit_enabled, updated_at) VALUES (?, ?, ?, ?)
-			ON CONFLICT(key_hash) DO UPDATE SET denied_models=excluded.denied_models, audit_enabled=excluded.audit_enabled, updated_at=excluded.updated_at`, patch.KeyHash, string(rawModels), boolInt(current.AuditEnabled), time.Now().Unix()); errExec != nil {
+		if _, errExec := tx.ExecContext(ctx, `INSERT INTO policies(key_hash, denied_models, audit_enabled, updated_at, client_limit) VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT(key_hash) DO UPDATE SET denied_models=excluded.denied_models, audit_enabled=excluded.audit_enabled, updated_at=excluded.updated_at, client_limit=excluded.client_limit`, patch.KeyHash, string(rawModels), boolInt(current.AuditEnabled), time.Now().Unix(), current.Limit); errExec != nil {
 			return rollback(fmt.Errorf("write policy for %s: %w", patch.KeyHash, errExec))
 		}
 	}
@@ -426,7 +434,8 @@ func getPolicyTx(ctx context.Context, tx *sql.Tx, keyHash string, defaultAuditEn
 	var rawModels string
 	var auditEnabled int
 	var updatedAt int64
-	errQuery := tx.QueryRowContext(ctx, `SELECT denied_models, audit_enabled, updated_at FROM policies WHERE key_hash = ?`, keyHash).Scan(&rawModels, &auditEnabled, &updatedAt)
+	var limit model.Limit
+	errQuery := tx.QueryRowContext(ctx, `SELECT denied_models, audit_enabled, updated_at, client_limit FROM policies WHERE key_hash = ?`, keyHash).Scan(&rawModels, &auditEnabled, &updatedAt, &limit)
 	if errors.Is(errQuery, sql.ErrNoRows) {
 		policy := model.DefaultPolicy(keyHash)
 		policy.AuditEnabled = defaultAuditEnabled
@@ -443,7 +452,7 @@ func getPolicyTx(ctx context.Context, tx *sql.Tx, keyHash string, defaultAuditEn
 	if errNormalize != nil {
 		return model.Policy{}, fmt.Errorf("normalize policy for %s in transaction: %w", keyHash, errNormalize)
 	}
-	return model.Policy{KeyHash: keyHash, DeniedModels: denied, AuditEnabled: auditEnabled != 0, UpdatedAt: updatedAt}, nil
+	return model.Policy{KeyHash: keyHash, DeniedModels: denied, AuditEnabled: auditEnabled != 0, UpdatedAt: updatedAt, Limit: limit}, nil
 }
 
 // ListPolicies returns deterministic policies for the requested hashes.
@@ -459,7 +468,7 @@ func (s *Store) ListPoliciesWithDefault(ctx context.Context, hashes []string, de
 		return nil, ErrClosed
 	}
 	if len(hashes) == 0 {
-		rows, errQuery := s.db.QueryContext(ctx, `SELECT key_hash, denied_models, audit_enabled, updated_at FROM policies ORDER BY key_hash`)
+		rows, errQuery := s.db.QueryContext(ctx, `SELECT key_hash, denied_models, audit_enabled, updated_at, client_limit FROM policies ORDER BY key_hash`)
 		if errQuery != nil {
 			return nil, fmt.Errorf("list policies: %w", errQuery)
 		}
@@ -475,7 +484,8 @@ func (s *Store) ListPoliciesWithDefault(ctx context.Context, hashes []string, de
 		var rawModels string
 		var auditEnabled int
 		var updatedAt int64
-		errQuery := s.db.QueryRowContext(ctx, `SELECT denied_models, audit_enabled, updated_at FROM policies WHERE key_hash = ?`, keyHash).Scan(&rawModels, &auditEnabled, &updatedAt)
+		var limit model.Limit
+		errQuery := s.db.QueryRowContext(ctx, `SELECT denied_models, audit_enabled, updated_at, client_limit FROM policies WHERE key_hash = ?`, keyHash).Scan(&rawModels, &auditEnabled, &updatedAt, &limit)
 		if errors.Is(errQuery, sql.ErrNoRows) {
 			policy := model.DefaultPolicy(keyHash)
 			policy.AuditEnabled = defaultAuditEnabled
@@ -493,7 +503,7 @@ func (s *Store) ListPoliciesWithDefault(ctx context.Context, hashes []string, de
 		if errNormalize != nil {
 			return nil, errNormalize
 		}
-		result = append(result, model.Policy{KeyHash: keyHash, DeniedModels: denied, AuditEnabled: auditEnabled != 0, UpdatedAt: updatedAt})
+		result = append(result, model.Policy{KeyHash: keyHash, DeniedModels: denied, AuditEnabled: auditEnabled != 0, UpdatedAt: updatedAt, Limit: limit})
 	}
 	return result, nil
 }
@@ -504,7 +514,7 @@ func scanPolicies(rows *sql.Rows) ([]model.Policy, error) {
 		var policy model.Policy
 		var rawModels string
 		var auditEnabled int
-		if errScan := rows.Scan(&policy.KeyHash, &rawModels, &auditEnabled, &policy.UpdatedAt); errScan != nil {
+		if errScan := rows.Scan(&policy.KeyHash, &rawModels, &auditEnabled, &policy.UpdatedAt, &policy.Limit); errScan != nil {
 			return nil, fmt.Errorf("scan policy: %w", errScan)
 		}
 		if errUnmarshal := json.Unmarshal([]byte(rawModels), &policy.DeniedModels); errUnmarshal != nil {
@@ -547,6 +557,10 @@ func (s *Store) getSettingsLocked(ctx context.Context, fallback Settings) (Setti
 			return Settings{}, fmt.Errorf("scan setting: %w", errScan)
 		}
 		switch name {
+		case "client_limit":
+			if err := result.Limit.Scan(value); err != nil {
+				return Settings{}, err
+			}
 		case "audit_enabled":
 			result.AuditEnabled = value == "1"
 		case "retention_days":
@@ -587,6 +601,11 @@ func (s *Store) UpdateSettings(ctx context.Context, patch SettingsPatch) error {
 	rollback := func(err error) error {
 		_ = tx.Rollback()
 		return err
+	}
+	if patch.Limit != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO settings(name,value) VALUES ('client_limit',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value`, *patch.Limit); err != nil {
+			return rollback(err)
+		}
 	}
 	if patch.AuditEnabled != nil {
 		if _, errExec := tx.ExecContext(ctx, `INSERT INTO settings(name, value) VALUES ('audit_enabled', ?) ON CONFLICT(name) DO UPDATE SET value=excluded.value`, boolInt(*patch.AuditEnabled)); errExec != nil {

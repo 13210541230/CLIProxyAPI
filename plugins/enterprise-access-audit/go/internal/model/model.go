@@ -11,6 +11,7 @@ const KeyHashLength = 8
 
 // Policy is the normalized per-enterprise-key policy persisted by the plugin.
 type Policy struct {
+	Limit        Limit
 	KeyHash      string
 	DeniedModels []string
 	AuditEnabled bool
@@ -19,6 +20,7 @@ type Policy struct {
 
 // PolicyPatch updates only the fields whose pointers are non-nil.
 type PolicyPatch struct {
+	Limit        *Limit
 	KeyHash      string
 	DeniedModels *[]string
 	AuditEnabled *bool
