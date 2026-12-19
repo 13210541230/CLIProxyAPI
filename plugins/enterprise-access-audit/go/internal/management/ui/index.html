@@ -477,7 +477,7 @@
       };
       const enhanceTables = () => document.querySelectorAll('table').forEach((table,i) => {
         const key = state.tab + ':' + i;
-        const view = tableViews.get(key) || {q:'',status:'',index:-1,dir:1};
+        const view = tableViews.get(key) || {q:'',status:table.matches('.ap-live-table')?'enabled':'',index:-1,dir:1};
         tableViews.set(key,view);
         const wrap = table.closest('.table-wrap') || table;
         const bar = document.createElement('div');
@@ -1231,7 +1231,7 @@
         return '<section class="panel account-pool-panel">' +
           '<div class="panel-head"><div><h2>账号状态概览</h2><p class="ap-subtitle">' + (apSchedulerState().effective?'Codex 调度已启用 · 绿色账号按已设上限并行，冻结期间暂停，解冻后 10 分钟串行。':'Codex 调度尚未接管，请在账号池中检查开关。') + '</p></div><div class="actions">' + (state.ap.busy ? '<span class="badge warn"><span class="spinner"></span>正在保存</span>' : '') + '<button class="small" data-action="ap-reload">刷新</button><button class="small" data-action="ap-refresh-states">刷新状态</button></div></div>' +
           (state.ap.apError ? '<p class="error-text">' + escapeHTML(state.ap.apError) + '</p>' : '') +
-          '<section class="ap-step"><div class="ap-step-head"><div><h3>账号并发与排队</h3><p>窗口请求数为 0 时不限制频率。受保护账号未设置正并发值时默认串行。</p></div></div>' +
+          '<section class="ap-step"><div class="ap-step-head"><div><h3>账号并发与排队</h3><p>新会话优先绿色账号。可迁移请求遇到满载先等 3 秒，停用或额度耗尽时直接尝试同池可用账号。依赖上游状态的请求保留原绑定。窗口请求数为 0 时不限频。</p></div></div>' +
           '<div class="table-wrap"><table class="table ap-live-table"><thead><tr><th>凭据 / 账号</th><th>状态</th><th>最大并发</th><th>窗口内最大请求</th><th>窗口秒</th><th>活动</th><th>排队</th><th>预留</th><th>窗口命中</th><th>容量状态 / 60 秒均值</th></tr></thead><tbody>' + liveRows + '</tbody></table></div>' +
           '<div class="ap-actions"><button class="primary" data-action="ap-save-limits" ' + (state.ap.busy ? 'disabled' : '') + '>保存并发限制</button></div>' +
           '</section></section>';

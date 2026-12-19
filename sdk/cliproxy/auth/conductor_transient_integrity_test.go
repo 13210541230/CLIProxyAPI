@@ -1060,6 +1060,31 @@ func TestProtectedPoolCooldownResponse(t *testing.T) {
 	}
 }
 
+func TestPortablePoolRequest(t *testing.T) {
+	m := NewManager(nil, nil, nil)
+	cfg := &config.Config{}
+	cfg.CodexAccountProtection = true
+	m.SetConfig(cfg)
+	for _, tc := range []struct {
+		body string
+		want bool
+	}{
+		{`{"input":"hello"}`, true},
+		{`{"messages":[{"role":"user","content":"hi"}]}`, true},
+		{`{"input":"hi","previous_response_id":"resp_1"}`, false},
+		{`{"input":"hi","conversation":"conv_1"}`, false},
+		{`{"input":[{"type":"function_call_output","call_id":"c"}]}`, false},
+		{`{"input":[{"role":"user","content":"hi"},{"type":"item_reference","id":"a"}]}`, false},
+		{`{"input":[{"role":"user","content":"hi"},{"type":"function_call","call_id":"c"},{"type":"function_call_output","call_id":"c"}]}`, true},
+	} {
+		opts := cliproxyexecutor.Options{OriginalRequest: []byte(tc.body), Metadata: map[string]any{"pool_portable": true}}
+		m.setPoolRetrySource(context.Background(), opts, []string{"codex"}, cliproxyexecutor.Request{}, "", nil)
+		if opts.Metadata["pool_portable"] != tc.want {
+			t.Errorf("payload %s: got %v", tc.body, opts.Metadata)
+		}
+	}
+}
+
 func TestProtectedPoolRetryAfterUpstreamFailure(t *testing.T) {
 	for _, status := range []int{429, 502, 503} {
 		for _, mode := range []string{"execute", "stream", "count"} {

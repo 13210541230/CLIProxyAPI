@@ -82,7 +82,7 @@ func (e *Engine) borrowableLocked(authID string, now time.Time) bool {
 	h := e.observeLocked(authID, now)
 	limit := e.limitOf(authID)
 	mean, ready := h.mean(now)
-	if !ready || limit.Max <= 1 || e.waiting[authID] != 0 {
+	if !ready || limit.Max <= 1 || e.waiting[authID] != 0 || e.serialRecoveryLocked(authID, now) {
 		return false
 	}
 	// One slot is spare at allocation only. Existing sessions keep ordinary

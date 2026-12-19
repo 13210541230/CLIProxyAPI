@@ -300,7 +300,7 @@ func (s *Service) Pick(request SchedulerPickRequest) SchedulerPickResponse {
 	if oauthResp != nil && oauthResp.AuthID != "" {
 		oauthResp.ExecutionLimit = capacities[oauthResp.AuthID]
 	}
-	if poolRetry && oauthResp != nil {
+	if oauthResp != nil && (poolRetry || request.Options.Metadata["pool_portable"] == false && oauthResp.Decision == "reject" || len(oauthResp.QueueBusy) > 0 && request.Options.Metadata["pool_portable"] == true) {
 		return *oauthResp
 	}
 	var apiKeyResp *SchedulerPickResponse
@@ -345,7 +345,9 @@ func (s *Service) pickOAuthLayer(request SchedulerPickRequest, candidates []sche
 	caller := callerNamespace(request.Options.Metadata)
 	globalPick := func(namespace string) *SchedulerPickResponse {
 		scoped = withSessionNamespace(scoped, namespace)
-		if authID := s.engine.Pick(scoped); authID != "" {
+		_, classified := scoped.Options.Metadata["pool_portable"].(bool)
+		authID, decline := s.engine.pick(scoped, classified, nil)
+		if authID != "" {
 			resp := selected(authID)
 			return &resp
 		}
@@ -356,9 +358,12 @@ func (s *Service) pickOAuthLayer(request SchedulerPickRequest, candidates []sche
 			}
 			return &resp
 		}
+		if classified && decline != "" {
+			resp := reject("account_pool_unavailable", 503, true, "bound account unavailable")
+			return &resp
+		}
 		return nil
 	}
-
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	// Keep publication ordered with the affinity update: an older snapshot
@@ -431,9 +436,8 @@ func (s *Service) pickOAuthLayer(request SchedulerPickRequest, candidates []sche
 	}
 	scoped.Candidates = filtered
 	scoped = withSessionNamespace(scoped, oauthNamespace(true, true, poolID, caller))
-	// Strict single-account routing: temporary ineligibility never hops to a
-	// sibling. Explicit pool/account reassignment invalidates the old affinity
-	// and reselects from the current primary pool on this request.
+	// The engine revalidates membership and any permitted same-pool move
+	// under the reservation lock.
 	authID, decline, scope := s.engine.pickPool(scoped, primary, binding.CrossPoolExempt, poolID, memberPools)
 	if authID != "" {
 		resp := selected(authID)

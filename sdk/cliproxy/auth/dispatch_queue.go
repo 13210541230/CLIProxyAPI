@@ -328,7 +328,11 @@ func (m *Manager) pickForExecution(ctx context.Context, providers []string, mode
 	}
 	lease := ctx.Value(leaseKey{}).(*executionLease)
 	key, _ := opts.Metadata["quota_key_hash"].(string)
+	start := time.Now()
 	err = m.dispatch.wait(ctx, key, func() (*busyPick, error) {
+		if opts.Metadata["pool_portable"] == true {
+			opts.Metadata["pool_grace_elapsed"] = time.Since(start) >= 3*time.Second
+		}
 		lease.limit = 1
 		var pickErr error
 		a, e, p, pickErr = m.pickNextMixed(ctx, providers, model, opts, tried)

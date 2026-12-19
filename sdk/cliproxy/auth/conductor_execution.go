@@ -125,12 +125,89 @@ func (m *Manager) CodexAccountProtectionEnabled(providers []string) bool {
 	return cfg != nil && cfg.CodexAccountProtection && !m.HomeEnabled() && len(providers) == 1 && strings.EqualFold(providers[0], "codex")
 }
 
+// A portable turn must contain its own user input. Do not replay references
+// to upstream state, opaque reasoning, or unmatched tool outputs on a new account.
+func portablePoolBody(body []byte) bool {
+	if len(body) == 0 || !ojson.ValidBytes(body) {
+		return false
+	}
+	fields := ojson.GetManyBytesNoCopy(nil, body, "previous_response_id", "conversation", "input", "messages", "prompt", "conversation_id")
+	if fields[0].String() != "" || fields[1].String() != "" || fields[5].String() != "" {
+		return false
+	}
+	items := fields[2]
+	if !items.Exists() {
+		items = fields[3]
+	}
+	if !items.Exists() {
+		items = fields[4]
+	}
+	if items.Type == ojson.String {
+		return strings.TrimSpace(items.String()) != ""
+	}
+	if !items.IsArray() {
+		return false
+	}
+	user, ok := false, true
+	calls := map[string]bool{}
+	items.ForEach(func(_, item ojson.Result) bool {
+		kind := item.Get("type").String()
+		if item.Get("encrypted_content").String() != "" {
+			ok = false
+			return false
+		}
+		switch kind {
+		case "", "message":
+			switch item.Get("role").String() {
+			case "user":
+				user = true
+			case "tool":
+				ok = calls[item.Get("tool_call_id").String()]
+			case "assistant":
+				item.Get("tool_calls").ForEach(func(_, c ojson.Result) bool {
+					if id := c.Get("id").String(); id != "" {
+						calls[id] = true
+					}
+					return true
+				})
+			case "developer", "system":
+			default:
+				ok = false
+			}
+			item.Get("content").ForEach(func(_, part ojson.Result) bool {
+				switch part.Get("type").String() {
+				case "", "text", "input_text", "output_text":
+				default:
+					ok = false
+				}
+				return ok
+			})
+		case "function_call", "custom_tool_call":
+			if id := item.Get("call_id").String(); id != "" {
+				calls[id] = true
+			}
+		case "function_call_output", "custom_tool_call_output":
+			ok = calls[item.Get("call_id").String()]
+		default:
+			ok = false
+		}
+		return ok
+	})
+	return ok && user
+}
+
 // A scheduler-only marker permits a single primary-pool substitute after a real upstream failure.
-func (m *Manager) setPoolRetrySource(opts cliproxyexecutor.Options, providers []string, req cliproxyexecutor.Request, sourceID string, err error) {
+func (m *Manager) setPoolRetrySource(ctx context.Context, opts cliproxyexecutor.Options, providers []string, req cliproxyexecutor.Request, sourceID string, err error) {
 	const key = "pool_retry_source_auth"
 	delete(opts.Metadata, key)
 	delete(opts.Metadata, "pool_account_switch_allowed")
-	if !m.CodexAccountProtectionEnabled(providers) || pinnedAuthIDFromMetadata(opts.Metadata) != "" {
+	delete(opts.Metadata, "pool_portable")
+	delete(opts.Metadata, "pool_grace_elapsed")
+	if !m.CodexAccountProtectionEnabled(providers) {
+		return
+	}
+	opts.Metadata["pool_portable"] = false
+	if pinnedAuthIDFromMetadata(opts.Metadata) != "" || cliproxyexecutor.DownstreamWebsocket(ctx) || opts.WebSocketResponseObserver != nil || opts.Metadata[cliproxyexecutor.ExecutionSessionMetadataKey] != nil && opts.Metadata[cliproxyexecutor.ExecutionSessionMetadataKey] != "" {
 		return
 	}
 	for _, body := range [][]byte{opts.OriginalRequest, req.Payload} {
@@ -138,12 +215,20 @@ func (m *Manager) setPoolRetrySource(opts cliproxyexecutor.Options, providers []
 			return
 		}
 	}
+	body := opts.OriginalRequest
+	if len(body) == 0 {
+		body = req.Payload
+	}
+	if len(body) > 0 && !portablePoolBody(body) {
+		return
+	}
+	opts.Metadata["pool_portable"] = len(body) > 0
 	opts.Metadata["pool_account_switch_allowed"] = true
 	if sourceID == "" || !hasUpstreamExecutionAttempt(err) || isRequestInvalidError(err) || isApplyPatchToolArgumentFault(err) || isRequestTerminatedError(err) || isRequestStopError(err) || cliproxyexecutor.IsUpstreamWebsocketTurnError(err) {
 		return
 	}
 	switch statusCodeFromError(err) {
-	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable:
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable:
 	default:
 		return
 	}
@@ -801,7 +886,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 		}
 		opts.Metadata = cloneRequestMetadata(opts.Metadata)
 		pickOpts := opts
-		m.setPoolRetrySource(pickOpts, providers, req, lastAuthID, lastErr)
+		m.setPoolRetrySource(ctx, pickOpts, providers, req, lastAuthID, lastErr)
 		limit := maxRetryCredentials
 		if lastAuthID != "" && pickOpts.Metadata["pool_retry_source_auth"] == lastAuthID && limit != 1 {
 			limit = max(limit, len(transientScope(ctx).selectedPoolAccounts()))
@@ -1142,7 +1227,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 		}
 		opts.Metadata = cloneRequestMetadata(opts.Metadata)
 		pickOpts := opts
-		m.setPoolRetrySource(pickOpts, providers, req, lastAuthID, lastErr)
+		m.setPoolRetrySource(ctx, pickOpts, providers, req, lastAuthID, lastErr)
 		limit := maxRetryCredentials
 		if lastAuthID != "" && pickOpts.Metadata["pool_retry_source_auth"] == lastAuthID && limit != 1 {
 			limit = max(limit, len(transientScope(ctx).selectedPoolAccounts()))
@@ -1477,7 +1562,7 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 		allowSameAuthRetry := homeMode && homeSameAuthRetryPending && lastHomeAuthID != "" && homeSameAuthRetries[lastHomeAuthID] == 0
 		opts.Metadata = cloneRequestMetadata(opts.Metadata)
 		pickOpts := opts
-		m.setPoolRetrySource(pickOpts, providers, req, lastAuthID, lastErr)
+		m.setPoolRetrySource(ctx, pickOpts, providers, req, lastAuthID, lastErr)
 		limit := maxRetryCredentials
 		if lastAuthID != "" && pickOpts.Metadata["pool_retry_source_auth"] == lastAuthID && limit != 1 {
 			limit = max(limit, len(transientScope(ctx).selectedPoolAccounts()))

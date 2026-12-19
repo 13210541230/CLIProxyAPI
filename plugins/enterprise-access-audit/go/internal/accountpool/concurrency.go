@@ -2,6 +2,7 @@ package accountpool
 
 import (
 	"container/heap"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -338,7 +339,7 @@ func (e *Engine) pickPool(request schedulerPickRequest, primary map[string]struc
 }
 
 func (e *Engine) pick(request schedulerPickRequest, strict bool, selection *poolSelection) (string, string) {
-	if e == nil || len(request.Candidates) == 0 && selection == nil {
+	if e == nil || len(request.Candidates) == 0 && selection == nil && !strict {
 		return "", ""
 	}
 	now := e.now().UTC()
@@ -352,7 +353,8 @@ func (e *Engine) pick(request schedulerPickRequest, strict bool, selection *pool
 	}
 	frozen, _ := request.Options.Metadata["pool_frozen_accounts"].(map[string]any)
 	bound := e.sessions[sessionKey]
-	primaryRetry := selection != nil && (retrySource != "" || sessionKey != "" && frozen[bound.AuthID] == true && !selection.needsRebind(bound))
+	portable, classified := request.Options.Metadata["pool_portable"].(bool)
+	primaryRetry := !classified && selection != nil && (retrySource != "" || sessionKey != "" && frozen[bound.AuthID] == true && !selection.needsRebind(bound))
 	if primaryRetry {
 		sessionKey = ""
 	}
@@ -390,12 +392,44 @@ func (e *Engine) pick(request schedulerPickRequest, strict bool, selection *pool
 		}
 		loads = append(loads, candidateLoad{AuthID: authID, Pressure: pressure, Load: load})
 	}
-	if len(loads) == 0 && selection == nil {
+	if len(loads) == 0 && selection == nil && (!strict || bound.AuthID == "") {
 		e.mu.Unlock()
 		return "", ""
 	}
 
-	if sessionKey != "" {
+	// Only a host-verified, self-contained turn may change an established
+	// binding. A missing credential cannot drain, so it needs no busy grace.
+	busy, _ := request.Options.Metadata["pool_busy_accounts"].(map[string]any)
+	_, eligible := seen[bound.AuthID]
+	moved := selection != nil && selection.needsRebind(bound)
+	unavailable := !eligible || retrySource != "" && bound.AuthID == retrySource || frozen[bound.AuthID] == true
+	switchNow := portable && (busy[bound.AuthID] != true || request.Options.Metadata["pool_grace_elapsed"] == true || retrySource != "" || frozen[bound.AuthID] == true)
+	migrate := strict && bound.AuthID != "" && !bound.Borrowed && !moved && unavailable && switchNow
+	if migrate {
+		// Do not release the old binding until an eligible same-pool slot
+		// has been reserved. A failed move must never grant borrowing rights.
+		if selection != nil {
+			selection.borrow = false
+		}
+		spare := loads[:0]
+		for _, load := range loads {
+			if load.AuthID == bound.AuthID || load.AuthID == retrySource || load.Pressure >= 1_000_000 || e.waiting[load.AuthID] > 0 || e.serialRecoveryLocked(load.AuthID, now) {
+				continue
+			}
+			if selection != nil {
+				if _, primary := selection.primary[load.AuthID]; !primary {
+					continue
+				}
+			}
+			spare = append(spare, load)
+		}
+		loads = spare
+	}
+	if strict && classified && !portable && moved && bound.AuthID != "" {
+		e.mu.Unlock()
+		return "", "account_pool_unavailable"
+	}
+	if sessionKey != "" && !migrate {
 		if binding, ok := e.sessions[sessionKey]; ok && binding.AuthID != "" {
 			if strict && selection != nil && selection.needsRebind(binding) {
 				// Keep the stale affinity until a primary pick succeeds, so a
@@ -470,6 +504,15 @@ func (e *Engine) pick(request schedulerPickRequest, strict bool, selection *pool
 		}
 	}
 
+	if len(loads) == 0 {
+		e.mu.Unlock()
+		return "", "account_pool_no_candidates"
+	}
+	// Keep recovering accounts for their current sessions whenever a green
+	// account has capacity. Apply this only after pool isolation is enforced.
+	if slices.ContainsFunc(loads, func(l candidateLoad) bool { return l.Pressure < 1_000_000 && !e.serialRecoveryLocked(l.AuthID, now) }) {
+		loads = slices.DeleteFunc(loads, func(l candidateLoad) bool { return e.serialRecoveryLocked(l.AuthID, now) })
+	}
 	// New session: load-balance across equal-pressure candidates.
 	best := loads[0]
 	for _, candidate := range loads {

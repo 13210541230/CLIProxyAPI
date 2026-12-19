@@ -59,6 +59,81 @@ func TestRecoveryAccountUsesSerialAdmissionAfterReturningActive(t *testing.T) {
 	}
 }
 
+func TestPortablePoolAffinity(t *testing.T) {
+	for _, mode := range []string{"busy", "disabled", "quota", "retry", "stateful", "foreign", "full", "green", "global", "global-stateful"} {
+		t.Run(mode, func(t *testing.T) {
+			policy := mustPolicy(t, []Pool{{ID: "main", Name: "Main", Enabled: true}, {ID: "other", Name: "Other", Enabled: true}},
+				[]Member{{PoolID: "main", AuthID: "a", Enabled: true}, {PoolID: "main", AuthID: "b", Enabled: true}, {PoolID: "other", AuthID: "c", Enabled: true}},
+				[]Binding{{APIKeyHash: "abcd1234", PoolID: "main", CrossPoolExempt: true}})
+			svc := newLayeredService(t, true, &policy)
+			if mode == "global" || mode == "global-stateful" {
+				svc = newLayeredService(t, true, nil)
+			}
+			svc.engine.Configure(map[string]Limit{"a": {Max: 3}, "b": {Max: 3}})
+			meta := map[string]any{metadataKeyHash: "abcd1234", "pool_portable": true}
+			req := schedulerPickRequest{Provider: "codex", Options: schedulerOptions{Headers: map[string][]string{"x-session-id": {"conversation"}}, Metadata: meta}, Candidates: []schedulerAuthCandidate{oauthCandidate("a", 0)}}
+			if mode == "green" {
+				meta["pool_serial_until"] = map[string]any{"a": time.Now().Add(time.Minute).Format(time.RFC3339Nano)}
+				req.Candidates = append(req.Candidates, oauthCandidate("b", 0))
+				if got := svc.Pick(req); got.AuthID != "b" {
+					t.Fatalf("new session on recovering account: %+v", got)
+				}
+				return
+			}
+			if got := svc.Pick(req); got.AuthID != "a" {
+				t.Fatalf("initial: %+v", got)
+			}
+			req.Candidates = append(req.Candidates, oauthCandidate("b", 0), oauthCandidate("c", 100))
+			switch mode {
+			case "disabled", "quota", "foreign":
+				req.Candidates = req.Candidates[1:]
+				if mode == "quota" {
+					meta["pool_frozen_accounts"] = map[string]any{"a": true}
+				}
+				if mode == "foreign" {
+					req.Candidates = req.Candidates[1:]
+					if got := svc.Pick(req); got.AuthID != "" {
+						t.Fatal("escaped primary")
+					}
+					return
+				}
+			case "retry":
+				meta["pool_retry_source_auth"] = "a"
+			default:
+				busy := map[string]any{"a": true}
+				meta["pool_busy_accounts"] = busy
+				if mode == "stateful" || mode == "global-stateful" {
+					meta["pool_portable"] = false
+				}
+				if mode == "global" || mode == "global-stateful" {
+					req.Candidates = req.Candidates[:2]
+				}
+				if got := svc.Pick(req); len(got.QueueBusy) != 1 || got.QueueBusy[0] != "a" {
+					t.Fatalf("lost grace: %+v", got)
+				}
+				meta["pool_grace_elapsed"] = true
+				if mode == "full" {
+					busy["b"] = true
+				}
+				if mode == "stateful" || mode == "global-stateful" || mode == "full" {
+					if got := svc.Pick(req); len(got.QueueBusy) == 0 || got.AuthID != "" {
+						t.Fatalf("unsafe switch: %+v", got)
+					}
+					return
+				}
+			}
+			if got := svc.Pick(req); got.AuthID != "b" {
+				t.Fatalf("no failover: %+v", got)
+			}
+			req.Candidates = []schedulerAuthCandidate{oauthCandidate("a", 0), oauthCandidate("b", 0)}
+			req.Options.Metadata = map[string]any{metadataKeyHash: "abcd1234", "pool_portable": true}
+			if got := svc.Pick(req); got.AuthID != "b" {
+				t.Fatalf("binding bounced: %+v", got)
+			}
+		})
+	}
+}
+
 func TestProtectedGreenCapacity(t *testing.T) {
 	svc := newLayeredService(t, true, nil)
 	svc.engine.Configure(map[string]Limit{"a": {Max: 3}})
