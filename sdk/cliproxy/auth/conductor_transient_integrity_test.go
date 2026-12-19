@@ -1350,3 +1350,35 @@ func TestProtectedStreamOwnsAccountThroughTerminal502(t *testing.T) {
 		t.Fatal("completed stream leaked its account lock")
 	}
 }
+
+func TestProtectedParallelDispatch(t *testing.T) {
+	m := NewManager(nil, nil, nil)
+	cfg := &config.Config{}
+	cfg.CodexAccountProtection = true
+	m.SetConfig(cfg)
+	id := registerOverloadAuths(t, m, 1)[0]
+	a, _ := m.GetByID(id)
+	a.Attributes[AttributeAuthKind] = AuthKindOAuth
+	if _, err := m.Update(context.Background(), a); err != nil {
+		t.Fatal(err)
+	}
+	m.RegisterExecutor(&mockCustomErrorExecutor{identifier: "codex"})
+	m.SetPluginScheduler(&exclusiveTransientTestScheduler{&fakePluginScheduler{handled: true, pick: func(_ context.Context, r pluginapi.SchedulerPickRequest) (pluginapi.SchedulerPickResponse, bool, error) {
+		var resp pluginapi.SchedulerPickResponse
+		if err := resp.UnmarshalJSON([]byte(`{"Handled":true,"ExecutionLimit":2}`)); err != nil {
+			t.Fatal(err)
+		}
+		resp.AuthID = id
+		return resp, true, nil
+	}}})
+	for i := 0; i < 3; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		defer cancel()
+		ctx, lease := withLease(ctx)
+		defer lease.clear()
+		_, _, _, err := m.pickForExecution(ctx, []string{"codex"}, "gpt-5.6-terra", cliproxyexecutor.Options{Metadata: map[string]any{}}, map[string]struct{}{})
+		if (i < 2 && err != nil) || (i == 2 && err == nil) {
+			t.Fatalf("dispatch %d: %v", i+1, err)
+		}
+	}
+}

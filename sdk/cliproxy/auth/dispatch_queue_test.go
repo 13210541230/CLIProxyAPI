@@ -66,3 +66,61 @@ func TestDispatchTimeout(t *testing.T) {
 		}
 	})
 }
+
+func TestSerialAfterFreezeAndParallelRecovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewManager(nil, nil, nil)
+		m.auths["red"] = &Auth{ID: "red", Provider: "codex"}
+		red := m.auths["red"]
+		m.freezeRateLimitedAccount(red, time.Now().Add(30*time.Second))
+		if m.accountFreezeBeforeDispatch(red, "m") == nil {
+			t.Fatal("frozen auth admitted")
+		}
+		time.Sleep(30 * time.Second)
+		if m.accountFreezeBeforeDispatch(red, "m") != nil {
+			t.Fatal("freeze did not expire")
+		}
+		first := m.reserveSlots("red", 5)
+		if first == nil || m.reserveSlots("red", 5) != nil {
+			t.Fatal("recovered account allowed overlap")
+		}
+		green := m.reserveSlots("green", 5)
+		other := m.reserveSlots("green", 5)
+		if green == nil || other == nil {
+			t.Fatal("green account serialized")
+		}
+		green()
+		other()
+		acquired := make(chan func(), 1)
+		go func() {
+			err := m.dispatch.wait(context.Background(), "1234abcd", func() (*busyPick, error) {
+				if release := m.reserveSlots("red", 5); release != nil {
+					acquired <- release
+					return nil, nil
+				}
+				return &busyPick{pluginapi.SchedulerPickResponse{QueueBusy: []string{"red"}}}, nil
+			})
+			if err != nil {
+				t.Error(err)
+			}
+		}()
+		synctest.Wait()
+		if len(acquired) != 0 || m.DispatchLoad("red")["queue_callers"].(map[string]int)["1234abcd"] != 1 {
+			t.Fatal("second request did not wait")
+		}
+		first()
+		synctest.Wait()
+		if len(acquired) != 1 {
+			t.Fatal("queue stalled")
+		}
+		(<-acquired)()
+		time.Sleep(10 * time.Minute)
+		r := m.reserveSlots("red", 5)
+		s := m.reserveSlots("red", 5)
+		if r == nil || s == nil {
+			t.Fatal("capacity not restored")
+		}
+		r()
+		s()
+	})
+}

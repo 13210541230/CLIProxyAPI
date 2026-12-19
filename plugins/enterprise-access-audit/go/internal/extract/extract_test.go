@@ -2,6 +2,16 @@ package extract
 
 import "testing"
 
+func TestAuditMixedContentBlocks(t *testing.T) {
+	const question = `{"role":"user","content":[{"type":"text","text":"<system-reminder>private instructions</system-reminder>"},{"type":"text","text":"<user_query>\nreal question\n</user_query>"}]}`
+	for _, tail := range []string{"", `,{"role":"assistant","content":"private reply"},{"role":"tool","content":"private output"}`} {
+		got, err := ForAudit("openai", "/v1/chat/completions", []byte(`{"messages":[`+question+tail+`]}`))
+		if err != nil || !got.TextAvailable || got.Text != "real question" || got.FromHistory != (tail != "") {
+			t.Fatalf("mixed content = %+v, error = %v", got, err)
+		}
+	}
+}
+
 func TestExtractPhaseOneFixtures(t *testing.T) {
 	tests := []struct {
 		name, format, path, body, wantText, wantReason string

@@ -1,6 +1,7 @@
 package accountpool
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -273,6 +274,13 @@ func (s *Service) Pick(request SchedulerPickRequest) SchedulerPickResponse {
 	if !requestIsCodex(request) {
 		return notHandled()
 	}
+	// Track degraded-to-active transitions before selecting, including while
+	// pool scheduling is temporarily disabled.
+	serial, _ := request.Options.Metadata["pool_serial_until"].(map[string]any)
+	if serial == nil {
+		s.engine.ObserveCandidateStates(request.Candidates)
+	}
+	capacities := s.engine.dispatchCapacities(request.Candidates, serial)
 	if !s.Enabled() {
 		return SchedulerPickResponse{Decision: "delegate_builtin", DelegateBuiltin: "round-robin", Handled: true}
 	}
@@ -288,7 +296,10 @@ func (s *Service) Pick(request SchedulerPickRequest) SchedulerPickResponse {
 	// time since the session's last request, not its last OAuth success.
 	s.touchBoundSession(request, caller)
 
-	oauthResp, poolRetry := s.pickOAuthLayer(request, oauthCands)
+	oauthResp, poolRetry := s.pickOAuthLayer(request, oauthCands, capacities)
+	if oauthResp != nil && oauthResp.AuthID != "" {
+		oauthResp.ExecutionLimit = capacities[oauthResp.AuthID]
+	}
 	if poolRetry && oauthResp != nil {
 		return *oauthResp
 	}
@@ -314,13 +325,18 @@ func (s *Service) Pick(request SchedulerPickRequest) SchedulerPickResponse {
 // pickOAuthLayer applies pool semantics to OAuth candidates: disabled or
 // unconfigured pools fall back to global selection so a stale exclusive
 // registration keeps serving requests instead of failing closed.
-func (s *Service) pickOAuthLayer(request SchedulerPickRequest, candidates []schedulerAuthCandidate) (*SchedulerPickResponse, bool) {
+func (s *Service) pickOAuthLayer(request SchedulerPickRequest, candidates []schedulerAuthCandidate, capacities map[string]int) (*SchedulerPickResponse, bool) {
 	scoped := request
 	busy, _ := request.Options.Metadata["pool_busy_accounts"].(map[string]any)
+	counts, _ := request.Options.Metadata["pool_active_counts"].(map[string]any)
 	waiting := map[string]bool{}
 	scoped.Candidates = nil
 	for _, c := range candidates {
-		if busy[c.ID] == true {
+		n, _ := counts[c.ID].(float64)
+		if integer, ok := counts[c.ID].(int); ok {
+			n = float64(integer)
+		}
+		if busy[c.ID] == true && (n <= 0 || n >= float64(capacities[c.ID])) {
 			waiting[c.ID] = true
 		} else {
 			scoped.Candidates = append(scoped.Candidates, c)
@@ -643,10 +659,16 @@ func (s *Service) AdmitIntercept(requestID string, headers map[string][]string, 
 	// (headers first, then metadata) so streak accounting never borrows
 	// another caller's session.
 	sessionKey := sessionKeyFrom(headers, metadata, s.admissionNamespace(authID, metadata))
+	hash := callerNamespace(metadata)
+	if _, err := hex.DecodeString(hash); err != nil || (len(hash) != 8 && len(hash) != 64) {
+		hash = ""
+	} else {
+		hash = strings.ToLower(hash[:8])
+	}
 	if !s.Enabled() {
 		// Keep off-period executions visible: re-enabling scheduling must not
 		// mistake still-running requests for sustained spare capacity.
-		s.engine.observeRequest(requestID, authID, sessionKey)
+		s.engine.admit(requestID, authID, sessionKey, hash, false)
 		return nil
 	}
 	bindingKey := ""
@@ -655,7 +677,7 @@ func (s *Service) AdmitIntercept(requestID string, headers map[string][]string, 
 		// its original OAuth binding alive even if the call lasts past TTL.
 		bindingKey = sessionKeyFrom(headers, metadata, s.admissionNamespace("", metadata))
 	}
-	code, status, retryable, admitted := s.engine.Admit(requestID, authID, sessionKey, bindingKey)
+	code, status, retryable, admitted := s.engine.admit(requestID, authID, sessionKey, hash, true, bindingKey)
 	if admitted {
 		return nil
 	}
@@ -726,6 +748,9 @@ func (s *Service) HandleManagement(req managementRequest) managementResponse {
 		}
 		return jsonResponse(http.StatusOK, map[string]any{"items": s.LimitsView()})
 	case method == http.MethodGet && path == DiagnosticsPath:
+		if req.Query.Get("all") == "1" {
+			return jsonResponse(http.StatusOK, map[string]any{"states": s.engine.snapshots(), "enabled": s.Enabled()})
+		}
 		authID := strings.TrimSpace(req.Query.Get("authId"))
 		if authID == "" {
 			return jsonResponse(http.StatusBadRequest, map[string]any{"error": "authId is required"})

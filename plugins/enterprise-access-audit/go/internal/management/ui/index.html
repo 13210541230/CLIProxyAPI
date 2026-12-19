@@ -10,6 +10,29 @@
     .ap-users .ap-bound-row{grid-template-columns:minmax(0,1fr) auto auto}@media(max-width:520px){.ap-users .ap-bound-row{grid-template-columns:minmax(0,1fr) auto}}
     .audit-actions{align-items:center}
     .audit-actions .audit-toggle{align-items:center;white-space:nowrap}
+  .table-tools{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 10px}.table-tools input,.table-tools select{width:min(300px,100%);padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fff}.table-tools .table-count{color:var(--muted);font-size:12px}.table thead th[data-sortable]{cursor:pointer;user-select:none}.table thead th[data-sortable]:hover{background:#eef5ff;color:var(--brand)}.table thead th[aria-sort="ascending"]::after{content:" ↑"}.table thead th[aria-sort="descending"]::after{content:" ↓"}
+    :root{--brand:#2359cc;--brand-soft:#edf4ff;--bg:#f3f6fb;--text:#172b48;--muted:#576c88;--line:#dae3ef;--shadow:0 2px 5px #182e5005}
+    body{font-family:Inter,"Microsoft YaHei UI",system-ui,sans-serif;font-size:13px}
+    .shell{max-width:1680px;padding:16px 22px}.hero{align-items:center;margin:0 0 10px}.hero>div:first-child{display:flex;gap:12px;align-items:center;flex-direction:row-reverse}
+    .hero h1{font-size:20px;margin:0}.hero h1:before{content:"";display:inline-block;width:5px;height:18px;background:var(--brand);border-radius:6px;vertical-align:-2px;margin-right:10px}.eyebrow{font-size:10px;color:var(--muted);letter-spacing:.16em}
+    .tabs{overflow-x:auto;gap:4px;margin-bottom:14px}.tabs .tab{flex-shrink:0;font-weight:600;padding:9px 16px;border-bottom:3px solid transparent}.tab.active{border-color:var(--brand);background:#e3ecff}
+    button{font-weight:500;white-space:nowrap}button.primary:hover{background:#1746aa}input[type=checkbox]{accent-color:var(--brand);width:16px;height:16px;vertical-align:middle}
+    .cards{margin-bottom:12px;gap:12px}.cards .card{--ink:#2056b2;--tint:#e7f0ff;background:linear-gradient(110deg,var(--tint),#ffffffaa);border:1px solid color-mix(in srgb,var(--ink) 16%,white);position:relative;padding:12px 16px;overflow:hidden}
+    .cards .card:nth-child(2){--ink:#07755d;--tint:#dbf6eb}.cards .card:nth-child(3){--ink:#a0520a;--tint:#ffefd3}.cards .card:nth-child(4){--ink:#6643ba;--tint:#eee8ff}
+    .cards .card .label,.cards .card .value,.cards .card small{color:var(--ink)}.cards .card .label{font-weight:600}.cards .card .value{font-variant-numeric:tabular-nums;font-size:24px;line-height:1.25}
+    .cards .card small,.cards .card select{position:absolute;bottom:12px;right:12px;width:auto;color:var(--ink);font-size:12px}.cards .card select{border:0;background:transparent;padding:3px}
+    .traffic{display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:center;border:1px solid var(--line);padding:10px 16px;border-radius:12px;background:white;margin-bottom:14px}
+    .lane,.inline-users{display:flex;align-items:center;gap:5px;flex-wrap:wrap;color:#087255;--chip:#e2f7ef}.lane strong{margin-right:6px;white-space:nowrap}.lane:nth-child(2),.wait{color:#99500d;--chip:#fff0d8}.lane:nth-child(2){border-left:1px solid var(--line);padding-left:15px}.caller{border-radius:6px;background:var(--chip);padding:3px 8px;font-size:12px;overflow-wrap:anywhere}.caller b{font-weight:600}.inline-users:not(:empty){margin-top:5px}
+    .panel{padding:16px}.panel-head{margin-bottom:12px}.panel h2{font-size:16px}.panel .filters>.field{background:#f6f9fd;border-radius:10px;padding:12px}.audit-query{display:grid;grid-template-columns:1fr 1.3fr 1fr 1fr auto auto;gap:10px;align-items:end}.audit-query .field{min-width:0;grid-column:auto}.audit-query .audit-user-combobox{min-width:0}.audit-table td:nth-child(7){min-width:156px}.record-dialog .detail{white-space:pre-wrap}.audit-query select,.audit-query input,.audit-query button:not(.audit-user-option){height:36px}
+    .extra{position:relative;margin-top:10px}.extra summary{cursor:pointer;color:var(--brand);width:fit-content;padding:8px 0}.extra:not([open])+.table-tools{margin-top:-34px;margin-left:90px}
+    .table-tools{justify-content:flex-start;margin-bottom:10px;gap:10px}.table-tools input,.table-tools select{width:min(208px,100%);padding:6px 10px}.table-count{margin-left:auto;font-variant-numeric:tabular-nums}
+    .table-wrap{border:1px solid var(--line);border-radius:9px;max-height:65vh}.table{font-size:13px}.table th{background:#eef3fa;position:sticky;top:0;z-index:1;white-space:nowrap;color:#405674}.table th[data-sortable]:not([aria-sort=ascending],[aria-sort=descending])::after{content:" ↕";color:#8899b0}.table td{vertical-align:middle;max-width:300px;padding:10px;overflow-wrap:anywhere}.table tr:last-child td{border-bottom:none}.table tbody tr:hover{background:#f5f9ff}.table small,.load-text{display:block;color:var(--muted);font-size:11px;margin-top:3px}.load-text{max-width:255px;min-width:170px;white-space:normal}
+    .audit-table td{white-space:nowrap}.table .preview{border:none;display:block;text-align:left;white-space:nowrap;max-width:240px;overflow:hidden;text-overflow:ellipsis;background:transparent;padding:0;color:var(--brand)}.preview:hover{text-decoration:underline}.audit-table td:nth-child(7),.audit-table td:nth-child(9){white-space:normal;min-width:125px}
+    .badge{font-weight:600;white-space:nowrap}.badge.success{background:#dff6ed;color:#087055}.badge.warn{background:#fff0d8;color:#975016}.badge.danger{background:#ffe3e8;color:#b51e44}.badge.off{background:#edf1f7;color:#4d637b}.pager{align-items:center;margin-top:12px}.pager span{margin-left:auto}
+    .record-dialog{width:min(960px,94vw);padding:24px;margin:auto;color:var(--text);max-height:88vh}.record-dialog::backdrop{background:#11294769}.record-dialog .split>div{min-width:0;overflow-wrap:anywhere}.record-dialog .detail{max-height:65vh;overflow:auto}
+    .ap-live-table input.num{width:72px}.ap-step{border-radius:10px}.ap-step-head h3{font-size:15px}.ap-step-number{background:var(--brand);color:white}.ap-pool-card.selected{border-color:var(--brand);background:var(--brand-soft)}
+    @media(max-width:1040px){.traffic{grid-template-columns:1fr 1fr}.traffic small{grid-column:1/-1}.cards .card small,.cards .card select{display:block;position:static;margin-top:3px}.audit-query,.extra .audit-query{grid-template-columns:repeat(3,minmax(0,1fr))}.panel .filters{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
+    @media(max-width:720px){.shell{padding:10px}.cards,.audit-query,.extra .audit-query{grid-template-columns:repeat(2,minmax(0,1fr))}.traffic,.panel .filters{grid-template-columns:1fr!important}.lane:nth-child(2){padding:0;border:0}.eyebrow{display:none}.extra:not([open])+.table-tools{margin:0 0 8px}.panel{padding:12px}.tab{padding:7px 10px}.cards .card{padding:10px}.record-dialog .split{grid-template-columns:1fr}}
   </style>
 </head>
 <body>
@@ -316,7 +339,7 @@
         const active = document.activeElement;
         return active instanceof Element && active.matches('input:not([type="checkbox"]):not([type="radio"]), select, textarea');
       };
-      const refreshLatestAudit = async () => { if (auditRefreshBusy || state.loading || document.visibilityState === 'hidden') return; auditRefreshBusy = true; try { applyAudit(await loadAudit(state.pagination.page || 1)); if (state.tab === 'audit' && !isFormControlFocused()) render(); } catch (_) {} finally { auditRefreshBusy = false; } };
+      const refreshLatestAudit = async () => { if (auditRefreshBusy || state.tab!=='audit' || state.detail || isFormControlFocused() || state.loading || document.visibilityState === 'hidden') return; auditRefreshBusy = true; try { applyAudit(await loadAudit(state.pagination.page || 1)); if (state.tab === 'audit' && !state.detail && !isFormControlFocused()) render(); } catch (_) {} finally { auditRefreshBusy = false; } };
       const startAutoRefresh = () => { if (refreshTimer) return; refreshTimer = window.setInterval(() => { void refreshLatestAudit(); }, 10000); };
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') void refreshLatestAudit(); });
       const refreshPolicies = async () => { try { const payload = await callHost('GET', API + '/policies'); state.policies = Array.isArray(payload && payload.policies) ? payload.policies : []; await loadKeyMetadata(); await loadSupportedModels(); render(); } catch (error) { showToast(error.message || '策略加载失败'); } };
@@ -429,26 +452,170 @@
       const renderError = (message) => { $('#app').innerHTML = '<div class="shell"><div class="error"><strong>Enterprise Access Audit 暂不可用</strong><div>' + escapeHTML(message) + '</div><button class="small" data-action="reload" style="margin-top:12px">重新加载</button></div></div>'; bindEvents(); };
       const render = () => {
         if (state.loading) { $('#app').innerHTML = '<div class="shell"><div class="loading">正在加载插件数据…</div></div>'; return; }
-        if (exemptionWorkspace) { $('#app').innerHTML = renderExemptionWorkspace(); bindEvents(); return; }
+        if (exemptionWorkspace) { $('#app').innerHTML = renderExemptionWorkspace(); bindEvents(); enhanceTables(); return; }
         const enabledPolicies = state.policies.filter((item) => item.audit_enabled !== false).length;
         const deniedPolicies = state.policies.filter((item) => item.denied_models && item.denied_models.length).length;
-        const overview = state.tab === 'account-pools' ? '<section class="cards ap-summary">' + renderPoolCards() + '</section>' : state.tab === 'account-status' ? '<section class="cards ap-summary">' + renderStatusCards() + '</section>' : state.tab === 'basispoints' ? '<section class="cards ap-summary"><div class="card"><div class="label">可配置认证</div><div class="value">' + escapeHTML((state.bps.files || []).length) + '</div></div><div class="card"><div class="label">BPS 账号</div><div class="value">' + escapeHTML((state.bps.files || []).filter((file) => file.basispoints_enabled).length) + '</div></div><div class="card"><div class="label">正常端点</div><div class="value">' + escapeHTML((state.bps.files || []).filter((file) => !file.basispoints_enabled).length) + '</div></div><div class="card"><div class="label">说明</div><div class="value" style="font-size:16px">按账号生效</div></div></section>' : '<section class="cards"><div class="card"><div class="label">审计记录</div><div class="value">' + escapeHTML(state.pagination.total || 0) + '</div></div><div class="card"><div class="label">策略数量</div><div class="value">' + escapeHTML(state.policies.length) + '</div></div><div class="card"><div class="label">审计开启</div><div class="value">' + escapeHTML(enabledPolicies) + '</div></div><div class="card"><div class="label">含禁止模型</div><div class="value">' + escapeHTML(deniedPolicies) + '</div></div></section>';
-        $('#app').innerHTML = '<div class="shell"><header class="hero"><div><div class="eyebrow">Enterprise plugin</div><h1>企业访问审计</h1></div><div class="actions"><button class="small" data-action="reload">刷新</button></div></header><nav class="tabs"><button class="tab ' + (state.tab === 'audit' ? 'active' : '') + '" data-tab="audit">审计记录</button><button class="tab ' + (state.tab === 'policies' ? 'active' : '') + '" data-tab="policies">访问策略</button><button class="tab ' + (state.tab === 'settings' ? 'active' : '') + '" data-tab="settings">插件设置</button><button class="tab ' + (state.tab === 'account-status' ? 'active' : '') + '" data-tab="account-status">账号状态</button><button class="tab ' + (state.tab === 'account-pools' ? 'active' : '') + '" data-tab="account-pools">账号池</button><button class="tab ' + (state.tab === 'basispoints' ? 'active' : '') + '" data-tab="basispoints">账号端点</button></nav>' + overview + (state.tab === 'audit' ? renderAudit() : state.tab === 'policies' ? renderPolicies() : state.tab === 'account-pools' ? renderAccountPools() : state.tab === 'account-status' ? renderAccountStatus() : state.tab === 'basispoints' ? renderBasispoints() : renderSettings()) + (state.policyEditor ? renderPolicyEditor() : '') + '</div>';
+        const overview = state.tab === 'audit' ? recentSuccess() : state.tab === 'account-pools' ? '<section class="cards ap-summary">' + renderPoolCards() + '</section>' : state.tab === 'account-status' ? '<section class="cards ap-summary">' + renderStatusCards() + '</section>' : state.tab === 'basispoints' ? '<section class="cards ap-summary"><div class="card"><div class="label">可配置认证</div><div class="value">' + escapeHTML((state.bps.files || []).length) + '</div></div><div class="card"><div class="label">BPS 账号</div><div class="value">' + escapeHTML((state.bps.files || []).filter((file) => file.basispoints_enabled).length) + '</div></div><div class="card"><div class="label">正常端点</div><div class="value">' + escapeHTML((state.bps.files || []).filter((file) => !file.basispoints_enabled).length) + '</div></div><div class="card"><div class="label">说明</div><div class="value" style="font-size:16px">按账号生效</div></div></section>' : '<section class="cards"><div class="card"><div class="label">审计记录</div><div class="value">' + escapeHTML(state.pagination.total || 0) + '</div></div><div class="card"><div class="label">策略数量</div><div class="value">' + escapeHTML(state.policies.length) + '</div></div><div class="card"><div class="label">审计开启</div><div class="value">' + escapeHTML(enabledPolicies) + '</div></div><div class="card"><div class="label">含禁止模型</div><div class="value">' + escapeHTML(deniedPolicies) + '</div></div></section>';
+        $('#app').innerHTML = '<div class="shell"><header class="hero"><div><div class="eyebrow">ACCESS AUDIT</div><h1>企业访问审计</h1></div><div class="actions"><button class="small" data-action="reload">刷新</button></div></header><nav class="tabs"><button class="tab ' + (state.tab === 'audit' ? 'active' : '') + '" data-tab="audit">审计记录</button><button class="tab ' + (state.tab === 'policies' ? 'active' : '') + '" data-tab="policies">访问策略</button><button class="tab ' + (state.tab === 'settings' ? 'active' : '') + '" data-tab="settings">插件设置</button><button class="tab ' + (state.tab === 'account-status' ? 'active' : '') + '" data-tab="account-status">账号状态</button><button class="tab ' + (state.tab === 'account-pools' ? 'active' : '') + '" data-tab="account-pools">账号池</button><button class="tab ' + (state.tab === 'basispoints' ? 'active' : '') + '" data-tab="basispoints">账号端点</button></nav>' + overview + (['audit','account-status','account-pools'].includes(state.tab)?'<section class="traffic" data-traffic>'+traffic()+'</section>':'') + (state.tab === 'audit' ? renderAudit() : state.tab === 'policies' ? renderPolicies() : state.tab === 'account-pools' ? renderAccountPools() : state.tab === 'account-status' ? renderAccountStatus() : state.tab === 'basispoints' ? renderBasispoints() : renderSettings()) + (state.policyEditor ? renderPolicyEditor() : '') + '</div>';
         bindEvents();
+        enhanceTables();
+        const dialog=$('.record-dialog');
+        if(dialog) { dialog.oncancel=()=>{state.detail=null;}; dialog.showModal(); }
+      };
+      const unavailableText = (reason) => {
+        const labels = { no_new_user_turn: '当前请求是续写或内部工具调用，没有新的用户输入可记录。', request_body_unavailable: '请求正文在审计阶段不可用，系统仅保留了请求元数据。', malformed_json: '请求正文不是有效 JSON，无法提取用户文本。', unsupported_path: '该接口路径不在文本审计范围内。', input_missing: '请求中没有可提取的 input 字段。', no_user_text: '请求中没有可提取的用户文本。', numeric_prompt: '该请求使用了 token ID 数组，没有可展示的文本。' };
+        const key = String(reason || 'unknown');
+        return (labels[key] || '请求文本不可用。') + '（原因：' + key + '）';
+      };
+      const tableViews = new Map();
+      const collator = new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'});
+      const cellValue = cell => {
+        const input = cell.querySelector('input');
+        if (input?.type === 'number') return input.value;
+        if (input?.type === 'checkbox') return input.checked ? '开启' : '关闭';
+        return cell.dataset.value || cell.textContent.trim();
+      };
+      const enhanceTables = () => document.querySelectorAll('table').forEach((table,i) => {
+        const key = state.tab + ':' + i;
+        const view = tableViews.get(key) || {q:'',status:'',index:-1,dir:1};
+        tableViews.set(key,view);
+        const wrap = table.closest('.table-wrap') || table;
+        const bar = document.createElement('div');
+        bar.className = 'table-tools';
+        const policy = state.tab === 'policies' || exemptionWorkspace;
+        const rows = Array.from(table.tBodies[0].rows).filter(row=>row.cells.length>1);
+        const count = document.createElement('span');
+        count.className = 'table-count';
+        const search = document.createElement('input');
+        if (!policy) {
+          search.type='search';
+          search.placeholder=state.tab === 'audit' ? '筛选本页记录…' : '搜索当前表格…';
+          search.value=view.q;
+          bar.append(search);
+          search.oninput=()=>{view.q=search.value; table.updateView();};
+        }
+        if (table.matches('.ap-live-table')) {
+          const pick = document.createElement('select');
+          pick.setAttribute('aria-label','按账号状态筛选');
+          for(const [status,label] of Object.entries({'':'全部状态',enabled:'已启用',running:'执行中',waiting:'排队中',frozen:'冻结中',recovery:'解冻串行',cooling:'冷却中',idle:'空闲',disabled:'已停用'})) pick.add(new Option(label,status));
+          pick.value=view.status;
+          pick.onchange=()=>{view.status=pick.value; table.updateView();};
+          bar.append(pick);
+        }
+        bar.append(count);
+        wrap.before(bar);
+        const headers=Array.from(table.tHead.rows[0].cells);
+        headers.forEach((th,index)=>{
+          if (!th.textContent.trim() || th.querySelector('input,button') || th.textContent.trim()==='操作') return;
+          th.dataset.sortable='true'; th.tabIndex=0;
+          th.onclick=()=>{view.dir=view.index===index ? -view.dir : 1;view.index=index;table.updateView();};
+          th.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();th.click();}};
+        });
+        table.updateView=()=>{
+          const q=view.q.trim().toLowerCase();
+          if (!policy) rows.forEach(row=>{
+            const matches=!q || Array.from(row.cells).some(c=>(c.textContent+' '+cellValue(c)).toLowerCase().includes(q));
+            row.hidden=!matches || !!view.status && !(row.dataset.flags || '').split(' ').includes(view.status);
+          });
+          const visible=rows.filter(row=>!row.hidden);
+          count.textContent=(state.tab==='audit'?'本页 ':'') + visible.length + ' / ' + rows.length + ' 行';
+          const all=table.querySelector('[data-action="toggle-all-records"]');
+          if(all) {
+            const selected=visible.filter(r=>r.querySelector('input').checked).length;
+            all.checked=selected>0 && selected===visible.length; all.indeterminate=selected>0&&!all.checked;
+          }
+          if(view.index<0) return;
+          headers.forEach((th,n)=>{if(th.dataset.sortable) th.setAttribute('aria-sort',n===view.index?(view.dir>0?'ascending':'descending'):'none');});
+          const values = new Map(rows.map(row=>[row,cellValue(row.cells[view.index])]));
+          const ordered = rows.slice().sort((a,b)=> {
+            const x=values.get(a), y=values.get(b);
+            return view.dir * (x && y && isFinite(x) && isFinite(y) ? Number(x)-Number(y) : collator.compare(x,y));
+          });
+          const body=table.tBodies[0];
+          ordered.forEach((row,n)=>{if(body.rows[n]!==row)body.insertBefore(row,body.rows[n]);});
+        };
+        table.updateView();
+      });
+      const callerChips = callers => Object.entries(callers).sort((a,b)=>b[1]-a[1]).map(([hash,n])=>{
+        const label = metadataForHash(hash).length===1 ? userLabelForHash(hash) : '用户 · '+shortHash(hash);
+        return '<span class="caller">'+escapeHTML(label)+' <b>×'+Number(n)+'</b></span>';
+      }).join('');
+      const traffic = () => {
+        const stats=apOverviewStats();
+        const queue=state.ap.authFiles.find(f=>f.dispatch_load?.queue_callers)?.dispatch_load.queue_callers || {};
+        const lane=(label,key,waiting)=>{
+          const totals=new Map();
+          const add=source=>Object.entries(source || {}).forEach(([hash,n])=>totals.set(hash,(totals.get(hash)||0)+Number(n)));
+          if(waiting) add(queue);
+          Object.values(state.ap.states || {}).forEach(s=>add(s?.[key]));
+          const count=waiting?stats.waiting:stats.active;
+          const unknown=count-Array.from(totals.values()).reduce((a,b)=>a+b,0);
+          return '<div class="lane"><strong>'+label+'　'+(state.ap.updated?count:'—')+'</strong>'+callerChips(Object.fromEntries(totals))+(unknown>0?'<span>未关联 ×'+unknown+'</span>':'')+(!count?'<span class="muted">'+(state.ap.updated?'暂无请求':'等待读取')+'</span>':'')+'</div>';
+        };
+        return lane('执行中','activeCallers',false)+lane('排队中','waitingCallers',true)+'<small class="muted">'+(state.ap.liveError?'状态刷新失败 · 保留上次数据':state.ap.updated?'更新于 '+state.ap.updated+' · 每 5 秒刷新':'读取实时状态…')+'</small>';
+      };
+      const statusInfo=(id)=>{
+        const file=state.ap.authFiles.find(f=>apAuthId(f)===id) || {};
+        const snapshot=apStateFor(id)||{};
+        const disabled=file.disabled || apCredential(id)?.disabled;
+        const cooling=(file.cooldowns || []).filter(c=>!c.retry_at || Date.parse(c.retry_at)>Date.now());
+        const frozen=cooling.find(c=>c.reason==='account_protection' || c.scope==='credential' && c.reason==='credential_quota');
+        const until=snapshot.serialUntil || file.dispatch_load?.serial_until;
+        const serial=snapshot.serialRecovery || Date.parse(until)>Date.now();
+        const flags=[disabled?'disabled':'enabled'];
+        if(snapshot.active) flags.push('running');
+        if(snapshot.waiting || file.dispatch_load?.waiting) flags.push('waiting');
+        if(frozen) flags.push('frozen');
+        else if(serial) flags.push('recovery');
+        else if(cooling.length) flags.push('cooling');
+        else if(!disabled && !snapshot.active && !snapshot.waiting) flags.push('idle');
+        const [label,style]=disabled?['已停用','off']:frozen?['冻结中','danger']:serial?['解冻串行 · 上限 1','warn']:cooling.length?['冷却中','warn']:snapshot.waiting?['排队中','warn']:snapshot.active?['执行中','success']:['空闲','success'];
+        const deadline=frozen?.retry_at || (serial?until:cooling[0]?.retry_at);
+        return {flags:flags.join(' '),html:'<span class="badge '+style+'">'+label+'</span>'+(deadline?'<small>至 '+escapeHTML(formatTimestamp(deadline))+'</small>':'')+
+          '<div class="inline-users">'+callerChips(snapshot.activeCallers||{})+'</div><div class="inline-users wait">'+callerChips(snapshot.waitingCallers||{})+'</div>'};
       };
       const auditDepartmentField = () => '<div class="field audit-department-field"><label>选择部门</label><select data-filter="department_id"><option value="">全部部门</option>' + buildPolicyDepartments().map((department) => '<option value="' + escapeHTML(department.id) + '" ' + (state.filterDraft.department_id === department.id ? 'selected' : '') + '>' + escapeHTML(department.name) + '</option>').join('') + '</select></div>';
-      const userField = () => '<div class="field audit-user-field"><label>搜索用户</label><div class="audit-user-combobox"><input autocomplete="off" data-filter="user_name" value="' + escapeHTML(state.filterDraft.user_name || '') + '" placeholder="搜索用户名、邮箱或 Key"><div class="audit-user-options" data-audit-user-options ' + (state.auditUserPickerOpen ? '' : 'hidden') + '>' + auditUserOptionsHTML() + '</div></div><span class="loading-inline">候选项会同时显示用户名、部门、邮箱和 Key 尾码；点击“应用筛选”后才查询</span></div>';
+      const userField = () => '<div class="field audit-user-field"><label>搜索用户</label><div class="audit-user-combobox"><input autocomplete="off" data-filter="user_name" value="' + escapeHTML(state.filterDraft.user_name || '') + '" title="可用部门、邮箱和 Key 尾码区分用户" placeholder="用户名、邮箱或 Key"><div class="audit-user-options" data-audit-user-options ' + (state.auditUserPickerOpen ? '' : 'hidden') + '>' + auditUserOptionsHTML() + '</div></div></div>';
       const field = (name,label,value,placeholder) => '<div class="field"><label>' + label + '</label><input data-filter="' + name + '" value="' + escapeHTML(value || '') + '" placeholder="' + escapeHTML(placeholder || '') + '"></div>';
-      const outcomeBadge = (value) => { const text = String(value || 'unknown'); const klass = text === 'allow' ? 'success' : (text === 'deny' ? 'danger' : 'warn'); return '<span class="badge ' + klass + '">' + escapeHTML(text) + '</span>'; };
+      const outcomes = {succeeded:'成功',failed:'失败',canceled:'已取消',rejected:'已拒绝',pending:'处理中',allow:'放行',deny:'拒绝',error:'异常'};
+      const outcomeBadge = value => {
+        const klass = ['succeeded','allow'].includes(value)?'success':['failed','rejected','deny','error'].includes(value)?'danger':'warn';
+        return '<span class="badge '+klass+'">'+escapeHTML(outcomes[value] || value || '未知')+'</span>';
+      };
       const auditToggle = () => '<label class="check audit-toggle" title="关闭后停止新增请求审计记录，但访问策略仍继续生效"><input type="checkbox" data-audit-enabled ' + ((state.settings && state.settings.audit_enabled) ? 'checked' : '') + '>启用请求审计</label>';
       const retryTimeCell = (record) => record.retry_at ? escapeHTML(new Date(record.retry_at).toLocaleString('zh-CN', {timeZone:'Asia/Shanghai', hour12:false}) + '（等待 ' + record.retry_after_seconds + ' 秒）') : '—';
       const recentSuccess = () => {
         const count = state.recent[state.recentMinutes] || {succeeded:0,total:0};
-        const percent = count.total ? (100 * count.succeeded / count.total).toFixed(1) + '%' : '—';
-        const options = [5,10,30,60].map((minutes) => '<option value="' + minutes + '"' + (state.recentMinutes === minutes ? ' selected' : '') + '>最近 ' + minutes + ' 分钟</option>').join('');
-        return '<div class="panel-head"><div><strong>客户端成功率　' + percent + '</strong>　<span class="muted">成功 ' + count.succeeded + ' / 已结束 ' + count.total + ' 笔</span></div><select aria-label="客户端成功率统计窗口" data-success-window>' + options + '</select></div><p class="muted">按请求开始时间和当前筛选统计已审计请求；失败、拒绝和取消均计入总数。</p>';
+        const options = [5,10,30,60].map(n=>'<option value="'+n+'"'+(state.recentMinutes===n?' selected':'')+'>近 '+n+' 分钟</option>').join('');
+        const values=[['筛选结果',state.pagination.total || 0],['成功请求',count.succeeded],['未成功',count.total-count.succeeded],['客户端成功率',count.total?(100*count.succeeded/count.total).toFixed(1)+'%':'—']];
+        return '<section class="cards">'+values.map(([label,value],i)=>'<div class="card"><div class="label">'+label+'</div><div class="value">'+value+'</div>'+(i===3?'<select aria-label="成功率统计窗口" data-success-window>'+options+'</select>':i?'<small>近 '+state.recentMinutes+' 分钟</small>':'<small>全部时段</small>')+'</div>').join('')+'</section>';
       };
-      const renderAudit = () => '<section class="panel">' + recentSuccess() + '<div class="panel-head"><h2>请求审计</h2><div class="actions audit-actions"><span class="muted">已选 ' + escapeHTML(state.selectedRecords.size) + ' 条</span><button class="small" data-action="delete-records"' + (state.selectedRecords.size ? '' : ' disabled') + '>删除所选</button><button class="small danger" data-action="clear-records">清空全部</button>' + auditToggle() + '<span class="muted">第 ' + escapeHTML(state.pagination.page || 1) + ' 页，共 ' + escapeHTML(state.pagination.total || 0) + ' 条</span></div></div><p class="muted">输入期间不会触发查询，点击“应用筛选”后才加载结果。用户名、部门或邮箱可从候选建议中选择；一个用户拥有多个 Enterprise Key 时，候选项会使用部门、邮箱和 Key 尾码区分具体 Key。内部仍使用 CPA 的 8 位 Key Hash，右侧 Hash 尾码与请求监控保持一致。</p>' + (state.metadataError ? '<p class="muted">用户信息暂不可用，当前无法按用户名匹配：' + escapeHTML(state.metadataError) + '</p>' : '') + '<div class="filters">' + auditDepartmentField() + userField() + field('key_hash','Key Hash（兼容）',state.filterDraft.key_hash,'输入 8 位内部 Hash') + field('model','模型',state.filterDraft.model,'模型名称') + field('source_format','来源',state.filterDraft.source_format,'例如 openai') + field('outcome','结果',state.filterDraft.outcome,'allow / deny / error') + field('security_signal','安全信号',state.filterDraft.security_signal,'过滤安全信号') + '<div class="field audit-filter-action"><label>&nbsp;</label><button class="primary" data-action="filter">应用筛选</button></div></div><div class="table-wrap"><table class="table"><thead><tr><th class="checkbox-cell"><input type="checkbox" data-action="toggle-all-records" ' + (state.records.length && state.records.every((record) => state.selectedRecords.has(record.id)) ? 'checked' : '') + '></th><th>时间</th><th>用户</th><th>Hash 尾码</th><th>上游账号</th><th>模型</th><th>来源</th><th>结果</th><th>状态</th><th>错误原因</th><th>建议重试时间（北京时间）</th><th>安全信号</th><th></th></tr></thead><tbody>' + (state.records.length ? state.records.map((record) => '<tr><td class="checkbox-cell"><input type="checkbox" data-action="select-record" data-id="' + escapeHTML(record.id) + '" ' + (state.selectedRecords.has(record.id) ? 'checked' : '') + '></td><td>' + escapeHTML(formatTimestamp(record.created_at)) + '</td><td class="user-cell">' + userCellForHash(record.key_hash) + '</td><td class="mono">' + escapeHTML(monitoringHashForRecord(record.key_hash)) + '</td><td>' + escapeHTML((record.upstream_accounts || []).join(' → ') || '—') + '</td><td>' + escapeHTML(record.model || '-') + '</td><td>' + escapeHTML(record.source_format || '-') + '</td><td>' + outcomeBadge(record.outcome) + '</td><td>' + escapeHTML(record.status_code || '-') + '</td><td>' + escapeHTML(record.error_summary || '-') + '</td><td>' + retryTimeCell(record) + '</td><td>' + escapeHTML(record.security_signal || '-') + '</td><td><span style="display:inline-flex;gap:6px"><button class="small" data-action="detail" data-id="' + escapeHTML(record.id) + '">详情</button><button class="small danger" data-action="delete-record" data-id="' + escapeHTML(record.id) + '">删除</button></span></td></tr>').join('') : '<tr><td colspan="13" class="empty">暂无审计记录</td></tr>') + '</tbody></table></div><div class="actions" style="justify-content:flex-end;margin-top:14px"><button class="small" data-action="prev" ' + ((state.pagination.page || 1) <= 1 ? 'disabled' : '') + '>上一页</button><button class="small" data-action="next" ' + (!state.pagination.has_next ? 'disabled' : '') + '>下一页</button></div></section>' + (state.detail ? '<section class="panel"><div class="panel-head"><h2>记录详情 #' + escapeHTML(state.detail.id) + '</h2><button class="small" data-action="close-detail">关闭</button></div><div class="split"><div><div class="field"><label>请求文本</label><div class="detail message-markdown">' + renderMarkdown(state.detail.text || (state.detail.text_available === false ? '文本不可用：' + (state.detail.text_unavailable_reason || '未知原因') : '')) + '</div></div></div><div><p><strong>用户：</strong>' + userCellForHash(state.detail.key_hash) + '</p><p><strong>Hash 尾码：</strong><span class="mono">' + escapeHTML(monitoringHashForRecord(state.detail.key_hash)) + '</span></p><p><strong>上游账号：</strong>' + escapeHTML((state.detail.upstream_accounts || []).join(' → ') || '—') + '</p><p><strong>建议重试时间（北京时间）：</strong>' + retryTimeCell(state.detail) + '</p>' + auditLimit(state.detail.client_limit) + auditStages(state.detail) + '<p><strong>请求 ID：</strong>' + escapeHTML(state.detail.request_id || '-') + '</p><p><strong>错误码：</strong>' + escapeHTML(state.detail.error_code || '-') + '</p><p><strong>错误类型：</strong>' + escapeHTML(state.detail.error_type || '-') + '</p><p><strong>失败原因：</strong>' + escapeHTML(state.detail.error_summary || '-') + '</p><p><strong>安全消息：</strong>' + escapeHTML(state.detail.security_message || '-') + '</p><p><strong>截断：</strong>' + (state.detail.text_truncated ? '是' : '否') + '</p></div></div></section>' : '');
+      const auditRow = record => {
+        const id = Number(record.id);
+        const preview = record.text || (record.text_available?'查看请求文本':record.text_unavailable_reason==='no_new_user_turn'?'续写 · 未附用户输入':'查看详情');
+        return '<tr><td class="checkbox-cell"><input type="checkbox" data-action="select-record" data-id="'+id+'" '+(state.selectedRecords.has(id)?'checked':'')+' aria-label="选择 #'+id+'"></td>'+
+          '<td data-value="'+escapeHTML(record.created_at)+'">'+escapeHTML(formatTimestamp(record.created_at))+'<small>#'+id+'</small></td>'+
+          '<td class="user-cell">'+userCellForHash(record.key_hash)+'<small class="mono">'+escapeHTML(monitoringHashForRecord(record.key_hash))+'</small></td>'+
+          '<td>'+(record.text_from_history?'<small>续写 · 上一条用户输入</small>':'')+'<button class="preview" data-action="detail" data-id="'+id+'">'+escapeHTML(preview.slice(0,160))+'</button></td>'+
+          '<td>'+escapeHTML(record.model || '—')+'<small>'+escapeHTML(record.source_format)+'</small></td>'+
+          '<td>'+outcomeBadge(record.outcome)+' '+escapeHTML(record.status_code || '')+'</td>'+
+          '<td>'+escapeHTML((record.upstream_accounts||[]).join(' → ') || '—')+'</td>'+
+          '<td><button class="small" data-action="detail" data-id="'+id+'">详情</button></td>'+
+          '<td>'+escapeHTML(record.error_summary || '—')+'</td><td>'+retryTimeCell(record)+'</td><td>'+escapeHTML(record.security_signal || '—')+'</td></tr>';
+      };
+      const renderAudit = () => {
+        const f=state.filterDraft;
+        const pick='<div class="field"><label>请求结果</label><select data-filter="outcome"><option value="">全部结果</option>'+Object.entries(outcomes).map(([k,v])=>'<option value="'+k+'" '+(k===f.outcome?'selected':'')+'>'+v+'</option>').join('')+'</select></div>';
+        return '<section class="panel audit-panel"><div class="panel-head"><h2>请求审计</h2><div class="actions">'+auditToggle()+'</div></div>'+
+          (state.metadataError?'<p class="muted">'+escapeHTML(state.metadataError)+'</p>':'')+
+          '<div class="audit-query">'+auditDepartmentField()+userField()+field('model','模型',f.model,'全部模型')+pick+
+          '<button class="primary" data-action="filter">应用筛选</button><button data-action="reset-filters">重置</button></div>'+
+          '<details class="extra" '+(f.key_hash||f.source_format||f.security_signal?'open':'')+'><summary>更多条件</summary><div class="audit-query">'+field('key_hash','Key Hash',f.key_hash,'8 位内部 Hash')+field('source_format','来源',f.source_format,'例如 openai')+field('security_signal','安全信号',f.security_signal,'安全信号')+'</div></details>'+
+          '<div class="table-wrap"><table class="table audit-table"><thead><tr><th class="checkbox-cell"><input type="checkbox" aria-label="全选可见记录" data-action="toggle-all-records"></th><th>时间</th><th>用户 / Key</th><th>请求文本</th><th>模型 / 来源</th><th>结果</th><th>上游账号</th><th>操作</th><th>错误原因</th><th>建议重试时间（北京时间）</th><th>安全信号</th></tr></thead><tbody>'+
+          (state.records.map(auditRow).join('')||'<tr><td colspan="11" class="empty">暂无匹配的审计记录</td></tr>')+'</tbody></table></div>'+
+          '<div class="actions pager"><button class="small danger" data-action="delete-records" '+(state.selectedRecords.size?'':'disabled')+'>删除所选 ('+state.selectedRecords.size+')</button><button class="small danger" data-action="clear-records">清空全部</button><span class="muted">第 '+Number(state.pagination.page || 1)+' 页 · 共 '+Number(state.pagination.total||0)+' 条</span><button class="small" data-action="prev" '+(state.pagination.page<=1?'disabled':'')+'>上一页</button><button class="small" data-action="next" '+(!state.pagination.has_next?'disabled':'')+'>下一页</button></div></section>'+
+          (state.detail ? '<dialog class="panel record-dialog"><div class="panel-head"><h2>记录详情 #' + escapeHTML(state.detail.id) + '</h2><button class="small" data-action="close-detail">关闭</button></div><div class="split"><div><div class="field"><label>请求文本 '+(state.detail.text_from_history?' · 续写，显示上一条用户输入':'')+'</label><div class="detail message-markdown">' + (state.detail.text ? renderMarkdown(state.detail.text) : escapeHTML(unavailableText(state.detail.text_unavailable_reason))) + '</div></div></div><div><p><strong>用户：</strong>' + userCellForHash(state.detail.key_hash) + '</p><p><strong>Hash 尾码：</strong><span class="mono">' + escapeHTML(monitoringHashForRecord(state.detail.key_hash)) + '</span></p><p><strong>上游账号：</strong>' + escapeHTML((state.detail.upstream_accounts || []).join(' → ') || '—') + '</p><p><strong>建议重试时间（北京时间）：</strong>' + retryTimeCell(state.detail) + '</p>' + auditLimit(state.detail.client_limit) + auditStages(state.detail) + '<p><strong>请求 ID：</strong>' + escapeHTML(state.detail.request_id || '-') + '</p><p><strong>错误码：</strong>' + escapeHTML(state.detail.error_code || '-') + '</p><p><strong>错误类型：</strong>' + escapeHTML(state.detail.error_type || '-') + '</p><p><strong>失败原因：</strong>' + escapeHTML(state.detail.error_summary || '-') + '</p><p><strong>安全消息：</strong>' + escapeHTML(state.detail.security_message || '-') + '</p><p><strong>截断：</strong>' + (state.detail.text_truncated ? '是' : '否') + '</p></div></div></dialog>' : '');
+      };
       const renderPolicyDepartmentFilter = () => {
         const options = buildPolicyDepartments();
         const query = state.departmentQuery.trim().toLocaleLowerCase();
@@ -521,6 +688,9 @@
       const toggleGroup = (group, checked) => { if (checked) state.selectedGroups.add(group.id); else state.selectedGroups.delete(group.id); render(); };
       const toggleAllGroups = (checked) => { filteredPolicyGroups().forEach((group) => checked ? state.selectedGroups.add(group.id) : state.selectedGroups.delete(group.id)); render(); };
       const bindEvents = () => {
+        document.querySelectorAll('.audit-query input').forEach(input=>input.onkeydown=event=>{
+          if(event.key==='Enter' && !event.isComposing) applyAuditFilters();
+        });
         document.querySelectorAll('[data-limit-target]').forEach((node) => node.addEventListener('change', () => {
           const editor = state.policyEditor;
           editor.limitTarget = node.value;
@@ -545,9 +715,9 @@
         document.querySelectorAll('[data-audit-enabled]').forEach((node) => node.addEventListener('change', () => persistAuditEnabled(node.checked)));
         document.querySelectorAll('[data-exemption-toggle]').forEach((node) => node.addEventListener('change', () => apSetExemption(node.dataset.hash, node.checked)));
         const exemptionSearch = document.querySelector('[data-exemption-search]');
-        if (exemptionSearch) exemptionSearch.addEventListener('input', () => { state.ap.exemptionQuery = exemptionSearch.value; apApplyExemptionQuery(); });
-        document.querySelectorAll('[data-tab]').forEach((node) => node.addEventListener('click', () => { const tab = node.dataset.tab; state.tab = tab; render(); if (tab === 'account-pools' || tab === 'account-status') { apLoad(); apStartStatesPoll(); } else { apStopStatesPoll(); } if (tab === 'basispoints' && !state.bps.files.length) loadBasispoints(); }));
-        document.addEventListener('click', (event) => {
+        if (exemptionSearch) exemptionSearch.addEventListener('input', () => { state.ap.exemptionQuery = exemptionSearch.value; apApplyExemptionQuery(); document.querySelector('table')?.updateView?.(); });
+        document.querySelectorAll('[data-tab]').forEach((node) => node.addEventListener('click', () => { const tab = node.dataset.tab; state.tab = tab; render(); if (tab === 'account-pools' || tab === 'account-status') { apLoad(); apStartStatesPoll(); } else if(tab==='audit') { apStartStatesPoll(); apLoadStates(); refreshLatestAudit(); } else { apStopStatesPoll(); } if (tab === 'basispoints' && !state.bps.files.length) loadBasispoints(); }));
+        document.onclick = (event) => {
           const target = event.target;
           if (!(target instanceof Element)) return;
           let changed = false;
@@ -555,7 +725,7 @@
           if (state.departmentPickerOpen && !target.closest('.department-select')) { state.departmentPickerOpen = false; changed = true; }
           if (state.modelPickerOpen && !target.closest('.model-select')) { state.modelPickerOpen = false; changed = true; }
           if (changed) render();
-        });
+        };
         document.querySelectorAll('[data-filter]').forEach((node) => {
           const updateFilter = () => {
             state.filterDraft[node.dataset.filter] = node.value;
@@ -582,7 +752,8 @@
           state.policySearch = node.value;
           const groups = buildPolicyGroups();
           const visibleGroups = groups.filter(policyGroupIsVisible);
-          document.querySelectorAll('[data-policy-group]').forEach((row, index) => { row.hidden = !groups[index] || !policyGroupIsVisible(groups[index]); });
+          document.querySelectorAll('[data-policy-group]').forEach(row => { const index=row.querySelector('[data-group-index]').dataset.groupIndex; row.hidden = !groups[index] || !policyGroupIsVisible(groups[index]); });
+          document.querySelector('table')?.updateView?.();
           const empty = document.querySelector('[data-policy-empty]');
           if (empty) empty.hidden = visibleGroups.length > 0;
           const selectedCount = groups.filter((group) => state.selectedGroups.has(group.id)).length;
@@ -630,13 +801,17 @@
           if (action === 'reload') return load();
           if (action === 'refresh-bps') return loadBasispoints();
           if (action === 'save-bps') { const file = state.bps.files.find((item) => String(item.auth_index || item.name) === node.dataset.auth); if (file) return saveBasispoints(file, Boolean(file.basispoints_enabled)); return; }
+          if (action === 'reset-filters') {
+            Object.keys(state.filterDraft).forEach(k=>state.filterDraft[k]='');
+            tableViews.delete('audit:0'); return applyAuditFilters();
+          }
           if (action === 'filter') return applyAuditFilters();
           if (action === 'prev') return refreshAudit(Math.max(1, (state.pagination.page || 1) - 1));
           if (action === 'next') return refreshAudit((state.pagination.page || 1) + 1);
           if (action === 'detail') return detail(node.dataset.id);
           if (action === 'close-detail') { state.detail = null; render(); return; }
           if (action === 'select-record') { const id = Number(node.dataset.id); if (node.checked) state.selectedRecords.add(id); else state.selectedRecords.delete(id); render(); return; }
-          if (action === 'toggle-all-records') { const checked = node.checked; state.records.forEach((record) => { if (checked) state.selectedRecords.add(record.id); else state.selectedRecords.delete(record.id); }); render(); return; }
+          if (action === 'toggle-all-records') { const checked = node.checked; state.records.forEach((record) => { if (!$('.audit-table tr:not([hidden]) [data-id="'+Number(record.id)+'"]')) return; if (checked) state.selectedRecords.add(record.id); else state.selectedRecords.delete(record.id); }); render(); return; }
           if (action === 'delete-record') { if (!window.confirm('确认删除该条审计记录？')) return; return deleteRecords({ids:[Number(node.dataset.id)]}); }
           if (action === 'delete-records') { const ids = Array.from(state.selectedRecords); if (!ids.length) { showToast('请先勾选要删除的记录'); return; } if (!window.confirm('确认删除选中的 ' + ids.length + ' 条审计记录？')) return; return deleteRecords({ids}); }
           if (action === 'clear-records') { if (!window.confirm('确认清空全部审计记录？此操作不可恢复')) return; return deleteRecords({all:true}); }
@@ -700,7 +875,7 @@
           render();
         }
       });
-// ============ 账号池管理 ============
+// Account pool management
       const AP = '/v0/management/enterprise-access-audit/account-pool';
       const AP_CONFIG = '/v0/management/plugins/enterprise-access-audit/config';
       Object.assign(state, { ap: { policy: null, status: null, hostConfig: null, configLoaded: false, authFiles: [], selectedPoolId: '', memberDraftPoolId: '', newPoolId: '', newPoolName: '', memberIds: [], selectedDeptId: '', selectedDeptHashes: [], userQuery: '', exemptionQuery: '', renameText: '', limits: [], states: {}, busy: false, apError: '' } });
@@ -772,7 +947,7 @@
             : (rawLimitItems && typeof rawLimitItems === 'object' ? Object.values(rawLimitItems) : []);
         } catch (error) { state.ap.apError = error.message || '账号池加载失败'; }
         state.ap.busy = false; render();
-        await apLoadStates();
+        await apLoadStates(true);
       };
       const apSaveMembers = async () => { const pool = apSelectedPool(); if (!pool || state.ap.busy) return; const next = apBuild((p) => { p.members = p.members.filter((member) => member.poolId !== pool.id); p.members.push(...state.ap.memberIds.map((authId, index) => ({ poolId: pool.id, authId, priority: index, enabled: true }))); }); await apPublish(next, '账号池成员已保存'); };
       const apCreatePool = async () => { const id = state.ap.newPoolId.trim(); const name = state.ap.newPoolName.trim(); if (state.ap.busy) return; if (!id || !name) { showToast('需要填写账号池 ID 和名称'); return; } if (state.ap.policy && state.ap.policy.pools && state.ap.policy.pools.some((pool) => pool.id === id)) { showToast('账号池已存在'); return; } const next = apBuild((p) => { p.pools.push({ id, name, provider: 'codex', enabled: true }); }); state.ap.newPoolId = ''; state.ap.newPoolName = ''; state.ap.selectedPoolId = id; await apPublish(next, '账号池已创建'); };
@@ -857,33 +1032,34 @@
       const apSaveLimits = async () => { if (state.ap.busy) return; state.ap.busy = true; state.ap.apError = ''; render(); const items = state.ap.limits.map((item) => ({ authId: item.authId, limit: Number(item.limit) || 0, limit15s: Number(item.limit15s) || 0, windowSeconds: Number(item.windowSeconds) || 15 })); try { await callHost('PUT', AP + '/concurrency-limits', { items }); showToast('并发限制已保存'); await apLoad(); } catch (error) { state.ap.apError = error.message || '并发限制保存失败'; showToast(state.ap.apError); } state.ap.busy = false; render(); };
       const apBindingsForPool = (poolId) => ((state.ap.policy && state.ap.policy.bindings) || []).filter((binding) => binding.poolId === poolId);
       const apStateFor = (authId) => (state.ap.states && state.ap.states[authId]) || null;
-      const apLoadStates = async () => {
+      let liveRequest=0;
+      const apLoadStates = async (reuse=false) => {
+        const request=++liveRequest;
         const previousAuthIds = JSON.stringify(apLiveAuthIds());
         try {
-          const [filesPayload, credsPayload] = await Promise.all([
-            callHost('GET', '/v0/management/auth-files'),
-            callHost('GET', '/v0/management/auth-credentials')
+          const [filesPayload, credsPayload, snapshot] = await Promise.all([
+            reuse ? {files:state.ap.authFiles} : callHost('GET', '/v0/management/auth-files'),
+            reuse || state.tab==='audit' ? {credentials:state.ap.credentials} : callHost('GET', '/v0/management/auth-credentials'),
+            callHost('GET', AP + '/state?all=1')
           ]);
-          state.ap.authFiles = Array.isArray(filesPayload && filesPayload.files) ? filesPayload.files : [];
-          state.ap.credentials = Array.isArray(credsPayload && credsPayload.credentials) ? credsPayload.credentials : [];
+          if(request!==liveRequest) return;
+          if (!snapshot?.states || !Array.isArray(filesPayload?.files)) throw Error('缺少状态');
+          state.ap.authFiles=filesPayload.files;
+          state.ap.credentials=credsPayload?.credentials||[];
+          state.ap.states=snapshot.states;
+          state.ap.liveError=false;
+          state.ap.updated=new Date().toLocaleTimeString('zh-CN',{hour12:false});
           const ids = apLiveAuthIds();
-          const entries = await Promise.all(ids.map(async (authId) => {
-            try {
-              const payload = await callHost('GET', AP + '/state?authId=' + encodeURIComponent(authId));
-              return [authId, payload && payload.state ? payload.state : null];
-            } catch (_) { return [authId, null]; }
-          }));
-          state.ap.states = Object.fromEntries(entries);
           for (const file of state.ap.authFiles) {
             const load = file.dispatch_load;
             if (!load) continue;
             const id = apAuthId(file);
             const snapshot = state.ap.states[id] || (state.ap.states[id] = {});
-            const seconds = (ms) => (Number(ms) / 1000).toFixed(1) + ' 秒';
-            snapshot.loadText = (load.active ? '执行中 ' + seconds(load.running_ms) : '无在途') + ' · 近 60 秒占用 ' + Number(load.busy_pct) + '% · 平均 ' + (load.avg_ms ? seconds(load.avg_ms) : '—') + ' · 候选等待 ' + Number(load.waiting) + ' · 预计等待 ' + (load.waiting && !load.eta_ms ? '—' : seconds(load.eta_ms));
+            const seconds = ms => (Number(ms || 0) / 1000).toFixed(1) + ' 秒';
+            snapshot.loadText = (load.active || snapshot.active ? '执行中 ' + seconds(load.running_ms) : '无在途') + ' · 近 60 秒占用 ' + Number(load.busy_pct || 0) + '% · 平均 ' + (load.avg_ms ? seconds(load.avg_ms) : '—') + ' · 候选等待 ' + Number(load.waiting || 0) + (load.waiting?' · 预计等待 ' + (load.eta_ms ? seconds(load.eta_ms) : '—'):'');
           }
-          if (previousAuthIds !== JSON.stringify(ids)) render();
-        } catch (_) { /* keep previous snapshot on failure */ }
+          if (state.tab==='account-status' && previousAuthIds !== JSON.stringify(ids) && !isFormControlFocused()) render();
+        } catch (_) { if(request!==liveRequest) return; state.ap.liveError=true; }
         apPatchLive();
       };
       const apBorrowText = (authId) => {
@@ -896,12 +1072,17 @@
         return (snapshot.borrowable ? '余量充足' : '暂无余量') + ' · 均值 ' + Number(snapshot.averageActive || 0).toFixed(1);
       };
       const apPatchLive = () => {
+        if($('[data-traffic]')) $('[data-traffic]').innerHTML=traffic();
+        document.querySelectorAll('[data-status-id]').forEach(cell=>{
+          const info=statusInfo(cell.dataset.statusId);
+          cell.closest('tr').dataset.flags=info.flags; cell.innerHTML=info.html;
+        });
         document.querySelectorAll('[data-ap-borrow-auth]').forEach((cell) => { cell.textContent = apBorrowText(cell.dataset.apBorrowAuth); });
         document.querySelectorAll('[data-ap-live-auth]').forEach((cell) => {
           const snapshot = apStateFor(cell.dataset.apLiveAuth) || {};
           const field = cell.dataset.apLiveField;
           const value = snapshot[field];
-          cell.textContent = value == null ? '-' : value;
+          cell.textContent = value ?? (field==='loadText'?'':0);
           if (field === 'waiting') cell.classList.toggle('ap-queue-hot', (value || 0) > 0);
         });
         document.querySelectorAll('[data-ap-card-live]').forEach((node) => {
@@ -917,10 +1098,11 @@
           const stats = apOverviewStats();
           node.textContent = stats[node.dataset.apTotalLive] || 0;
         });
+        if(!isFormControlFocused() || document.activeElement.closest('.table-tools')) $('.ap-live-table')?.updateView?.();
       };
       let statesPollTimer = null;
       const apStopStatesPoll = () => { if (statesPollTimer) { window.clearInterval(statesPollTimer); statesPollTimer = null; } };
-      const apStartStatesPoll = () => { apStopStatesPoll(); statesPollTimer = window.setInterval(() => { if ((state.tab !== 'account-pools' && state.tab !== 'account-status') || state.ap.busy) return; const focused = document.activeElement; if (focused && /^(INPUT|SELECT|TEXTAREA)$/.test(focused.tagName)) return; apLoadStates(); }, 5000); };
+      const apStartStatesPoll = () => { apStopStatesPoll(); statesPollTimer = window.setInterval(() => { if (document.hidden || state.ap.busy) return; apLoadStates(); }, 5000); };
       window.addEventListener('unload', apStopStatesPoll);
       const apUnbind = async (hash) => {
         const pool = apSelectedPool();
@@ -952,7 +1134,7 @@
       const apCredentialAuthIds = () => (state.ap.credentials || []).filter((cred) => ['apikey', 'oauth'].includes(String(cred.auth_kind || '').trim().toLowerCase())).map((cred) => cred.id);
       const apLiveAuthIds = () => Array.from(new Set([].concat(apCodexAuthFiles().map((file) => apAuthId(file)), apCredentialAuthIds()))).filter((id) => String(id || '').trim());
       const buildLiveRows = () => {
-        const statNum = (value) => escapeHTML(value == null ? '-' : value);
+        const statNum = value => escapeHTML(value ?? (state.ap.updated?0:'—'));
         const codexFiles = apCodexAuthFiles();
         const liveIds = apLiveAuthIds();
         if (!liveIds.length) return '<tr><td colspan="10" class="empty">暂无账号凭据，请先导入认证文件或在配置中添加 Provider 凭据。</td></tr>';
@@ -963,16 +1145,10 @@
           const info = file ? apAuthLabel(file) : (cred ? { title: cred.name || cred.id, meta: cred.id + (cred.provider ? ' · ' + cred.provider : '') + ' · ' + apCredTypeLabel(cred) } : apAuthDisplay(authId, codexFiles));
           const snapshot = apStateFor(authId) || {};
           const queueHot = (snapshot.waiting || 0) > 0 ? ' ap-queue-hot' : '';
-          const statusCell = file
-            ? (file.disabled ? '<span class="ap-auth-state danger">已停用</span>' : '<span class="ap-auth-state success">启用中</span>')
-            : (cred
-              ? (cred.disabled ? '<span class="ap-auth-state danger">已停用</span>' : '<span class="ap-auth-state success">启用中</span>')
-              : ((state.ap.limits || []).some((item) => item.authId === authId)
-                ? '<span class="ap-auth-state">已配置限制</span>'
-                : '<span class="ap-auth-state">池成员</span>'));
-          return '<tr>' +
+          const infoStatus=statusInfo(authId);
+          return '<tr data-flags="'+infoStatus.flags+'">' +
             '<td><div class="ap-auth-cell"><strong title="' + escapeHTML(info.fileName || info.title) + '">' + escapeHTML(info.title) + '</strong><small class="mono">' + escapeHTML(info.meta) + '</small></div></td>' +
-            '<td>' + statusCell + '<div class="muted" style="min-width:210px;white-space:normal" data-ap-live-auth="' + escapeHTML(authId) + '" data-ap-live-field="loadText">' + escapeHTML(snapshot.loadText || '—') + '</div></td>' +
+            '<td><div data-status-id="'+escapeHTML(authId)+'">'+infoStatus.html+'</div><div class="muted load-text" data-ap-live-auth="' + escapeHTML(authId) + '" data-ap-live-field="loadText">' + escapeHTML(snapshot.loadText || '—') + '</div></td>' +
             '<td><input class="num" data-ap-limit data-auth="' + escapeHTML(authId) + '" type="number" min="0" max="1000" value="' + escapeHTML(limit.limit) + '" aria-label="' + escapeHTML(info.title) + ' 最大并发"></td>' +
             '<td><input class="num" data-ap-limit15s data-auth="' + escapeHTML(authId) + '" type="number" min="0" max="100000" value="' + escapeHTML(limit.limit15s) + '" aria-label="' + escapeHTML(info.title) + ' 窗口请求数"></td>' +
             '<td><input class="num" data-ap-window data-auth="' + escapeHTML(authId) + '" type="number" min="1" max="3600" value="' + escapeHTML(limit.windowSeconds || 15) + '" aria-label="' + escapeHTML(info.title) + ' 窗口秒数"></td>' +
@@ -1053,9 +1229,9 @@
       const renderAccountStatus = () => {
         const liveRows = buildLiveRows();
         return '<section class="panel account-pool-panel">' +
-          '<div class="panel-head"><div><h2>账号状态概览</h2><p class="ap-subtitle">全局查看每个账号凭据（认证文件与 Provider 配置条目均可限流）的并发限制与实时在线请求数（活动 / 排队 / 预留 / 窗口命中）；与是否启用账号池无关，每 5 秒自动刷新。</p></div><div class="actions">' + (state.ap.busy ? '<span class="badge warn"><span class="spinner"></span>正在保存</span>' : '') + '<button class="small" data-action="ap-reload">刷新</button><button class="small" data-action="ap-refresh-states">刷新状态</button></div></div>' +
+          '<div class="panel-head"><div><h2>账号状态概览</h2><p class="ap-subtitle">' + (apSchedulerState().effective?'Codex 调度已启用 · 绿色账号按已设上限并行，冻结期间暂停，解冻后 10 分钟串行。':'Codex 调度尚未接管，请在账号池中检查开关。') + '</p></div><div class="actions">' + (state.ap.busy ? '<span class="badge warn"><span class="spinner"></span>正在保存</span>' : '') + '<button class="small" data-action="ap-reload">刷新</button><button class="small" data-action="ap-refresh-states">刷新状态</button></div></div>' +
           (state.ap.apError ? '<p class="error-text">' + escapeHTML(state.ap.apError) + '</p>' : '') +
-          '<section class="ap-step"><div class="ap-step-head"><div><h3>账号并发与排队</h3><p>左侧编辑并发限制（0 = 不限制），右侧为实时状态。认证文件和 Provider 配置凭据都可设置，保存后立即对所有请求生效，无需启用账号池。</p></div></div>' +
+          '<section class="ap-step"><div class="ap-step-head"><div><h3>账号并发与排队</h3><p>窗口请求数为 0 时不限制频率。受保护账号未设置正并发值时默认串行。</p></div></div>' +
           '<div class="table-wrap"><table class="table ap-live-table"><thead><tr><th>凭据 / 账号</th><th>状态</th><th>最大并发</th><th>窗口内最大请求</th><th>窗口秒</th><th>活动</th><th>排队</th><th>预留</th><th>窗口命中</th><th>容量状态 / 60 秒均值</th></tr></thead><tbody>' + liveRows + '</tbody></table></div>' +
           '<div class="ap-actions"><button class="primary" data-action="ap-save-limits" ' + (state.ap.busy ? 'disabled' : '') + '>保存并发限制</button></div>' +
           '</section></section>';
@@ -1079,6 +1255,7 @@
           state.loading = false; render();
           if (state.tab === 'basispoints') await loadBasispoints();
           startAutoRefresh();
+          if(['audit','account-status','account-pools'].includes(state.tab)){apStartStatesPoll(); if(state.tab==='audit') apLoadStates(); else await apLoad();}
         } catch (error) { state.loading = false; renderError(error && error.message ? error.message : '插件管理接口不可用'); }
       };
       load();

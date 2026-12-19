@@ -31,12 +31,13 @@ type schedulerAuthCandidate struct {
 
 // schedulerPickResponse mirrors the host SchedulerPickResponse wire shape.
 type schedulerPickResponse struct {
-	QueuePool    string
-	QueueSeconds int
-	QueueMax     int
-	QueueKeyMax  int
-	QueueOff     bool
-	QueueBusy    []string
+	ExecutionLimit int `json:",omitempty"`
+	QueuePool      string
+	QueueSeconds   int
+	QueueMax       int
+	QueueKeyMax    int
+	QueueOff       bool
+	QueueBusy      []string
 
 	CooldownScope   []string `json:",omitempty"`
 	Decision        string

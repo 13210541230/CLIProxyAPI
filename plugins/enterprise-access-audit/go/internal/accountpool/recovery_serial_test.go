@@ -1,0 +1,99 @@
+package accountpool
+
+import (
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestRecoveryAccountUsesSerialAdmissionAfterReturningActive(t *testing.T) {
+	current := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	sleepStarted := make(chan struct{}, 1)
+	releaseSleep := make(chan struct{})
+	e := NewEngine(time.Second, 30*time.Millisecond, nil)
+	e.SetClock(func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return current
+	}, func(delay time.Duration) {
+		select {
+		case sleepStarted <- struct{}{}:
+		default:
+		}
+		<-releaseSleep
+		mu.Lock()
+		current = current.Add(delay)
+		mu.Unlock()
+	})
+	e.Configure(map[string]Limit{"acct": {Max: 5}})
+	e.ObserveCandidateStates([]schedulerAuthCandidate{{ID: "acct", Status: "error"}})
+	e.ObserveCandidateStates([]schedulerAuthCandidate{{ID: "acct", Status: "active"}})
+
+	if code, _, _, admitted := e.Admit("first", "acct", "caller-a"); code != "" || !admitted {
+		t.Fatalf("first admission = %q admitted=%v, want admitted", code, admitted)
+	}
+	result := make(chan bool, 1)
+	go func() {
+		_, _, _, admitted := e.Admit("second", "acct", "caller-b")
+		result <- admitted
+	}()
+	select {
+	case <-sleepStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("second recovery request never entered the queue")
+	}
+	state := e.Snapshot("acct")
+	if state.Active != 1 || state.Waiting != 1 || !state.SerialRecovery {
+		t.Fatalf("recovery state = %+v, want active=1 waiting=1 serial recovery", state)
+	}
+	e.Complete("first")
+	close(releaseSleep)
+	select {
+	case admitted := <-result:
+		if !admitted {
+			t.Fatal("queued recovery request was rejected after the slot was released")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("queued recovery request did not drain")
+	}
+}
+
+func TestProtectedGreenCapacity(t *testing.T) {
+	svc := newLayeredService(t, true, nil)
+	svc.engine.Configure(map[string]Limit{"a": {Max: 3}})
+	req := schedulerPickRequest{Provider: "codex", Candidates: []schedulerAuthCandidate{oauthCandidate("a", 0)}, Options: schedulerOptions{Metadata: map[string]any{metadataKeyHash: "abcd1234", "pool_busy_accounts": map[string]any{"a": true}, "pool_active_counts": map[string]any{"a": float64(2)}}}}
+	if r := svc.Pick(req); r.AuthID != "a" {
+		t.Fatalf("green slot 3 unavailable: %+v", r)
+	}
+	req.Options.Metadata["pool_active_counts"] = map[string]any{"a": float64(3)}
+	if r := svc.Pick(req); len(r.QueueBusy) != 1 {
+		t.Fatalf("full account not queued: %+v", r)
+	}
+}
+
+func TestRecoveryFromHostWithNoErrorCandidate(t *testing.T) {
+	svc := newLayeredService(t, true, nil)
+	svc.engine.Configure(map[string]Limit{"a": {Max: 4}})
+	now := time.Now()
+	svc.engine.SetClock(func() time.Time { return now }, nil)
+	meta := map[string]any{metadataKeyHash: "abcd1234", metadataSelectedAuthID: "a", "pool_serial_until": map[string]any{"a": now.Add(10 * time.Minute).Format(time.RFC3339Nano)}}
+	req := schedulerPickRequest{Provider: "codex", Candidates: []schedulerAuthCandidate{oauthCandidate("a", 0)}, Options: schedulerOptions{Metadata: meta}}
+	if r := svc.Pick(req); r.ExecutionLimit != 1 {
+		t.Fatalf("expected serial: %+v", r)
+	}
+	svc.AdmitIntercept("one", nil, meta)
+	if state := svc.engine.snapshots()["a"]; !state.SerialRecovery || state.ActiveCallers["abcd1234"] != 1 {
+		t.Fatalf("missing recovery diagnostics: %+v", state)
+	}
+	meta["pool_busy_accounts"] = map[string]any{"a": true}
+	meta["pool_active_counts"] = map[string]any{"a": float64(1)}
+	if r := svc.Pick(req); len(r.QueueBusy) != 1 {
+		t.Fatalf("ignored serial: %+v", r)
+	}
+	now = now.Add(10 * time.Minute)
+	if r := svc.Pick(req); r.ExecutionLimit != 4 {
+		t.Fatalf("capacity not restored: %+v", r)
+	}
+	svc.Complete("one")
+}

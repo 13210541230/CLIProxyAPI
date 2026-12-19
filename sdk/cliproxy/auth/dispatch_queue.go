@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"slices"
 	"sync"
@@ -27,10 +28,12 @@ type dispatchTicket struct {
 	wake      chan struct{}
 }
 type accountLoad struct {
-	start     time.Time
-	completed int64
-	duration  time.Duration
-	intervals [][2]time.Time
+	start       time.Time
+	running     map[*time.Time]struct{}
+	serialUntil time.Time
+	completed   int64
+	duration    time.Duration
+	intervals   [][2]time.Time
 }
 type busyPick struct {
 	response pluginapi.SchedulerPickResponse
@@ -39,6 +42,7 @@ type busyPick struct {
 func (*busyPick) Error() string { return "eligible accounts occupied" }
 
 type executionLease struct {
+	limit   int
 	id      string
 	release func()
 }
@@ -200,35 +204,73 @@ func (q *dispatchQueue) wait(ctx context.Context, key string, attempt func() (*b
 }
 
 func (m *Manager) reserveExecution(id string) func() {
+	return m.reserveSlots(id, 1)
+}
+
+// A missing capacity signal keeps older schedulers on a single slot.
+func (m *Manager) reserveSlots(id string, limit int) func() {
 	q := &m.dispatch
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if _, loaded := m.accountExecutions.LoadOrStore(id, true); loaded {
-		return nil
-	}
 	if q.loads == nil {
-		q.loads = make(map[string]*accountLoad)
+		q.loads = map[string]*accountLoad{}
 	}
 	l := q.loads[id]
 	if l == nil {
 		l = &accountLoad{}
 		q.loads[id] = l
 	}
-	l.start = time.Now()
+	start := time.Now()
+	if limit < 1 || limit > 1000 || l.serialUntil.After(start) {
+		limit = 1
+	}
+	if len(l.running) >= limit {
+		return nil
+	}
+	if l.running == nil {
+		l.running = map[*time.Time]struct{}{}
+	}
+	if len(l.running) == 0 {
+		l.start = start
+	}
+	l.running[&start] = struct{}{}
+	m.accountExecutions.Store(id, len(l.running))
 	return sync.OnceFunc(func() {
 		q.mu.Lock()
 		defer q.mu.Unlock()
 		now := time.Now()
 		l.completed++
-		l.duration += now.Sub(l.start)
-		l.intervals = append(l.intervals, [2]time.Time{l.start, now})
-		l.trim(now)
-		l.start = time.Time{}
-		m.accountExecutions.Delete(id)
+		l.duration += now.Sub(start)
+		delete(l.running, &start)
+		if len(l.running) == 0 {
+			// Measure the union of occupied intervals, even when executions overlap.
+			l.intervals = append(l.intervals, [2]time.Time{l.start, now})
+			l.trim(now)
+			l.start = time.Time{}
+			m.accountExecutions.Delete(id)
+		} else {
+			m.accountExecutions.Store(id, len(l.running))
+		}
 		q.epoch++
 		q.signal()
 	})
 }
+
+func (m *Manager) protectRecovery(id string, until time.Time) {
+	q := &m.dispatch
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.loads == nil {
+		q.loads = map[string]*accountLoad{}
+	}
+	if q.loads[id] == nil {
+		q.loads[id] = &accountLoad{}
+	}
+	if end := until.Add(10 * time.Minute); end.After(q.loads[id].serialUntil) {
+		q.loads[id].serialUntil = end
+	}
+}
+
 func (l *accountLoad) trim(now time.Time) {
 	for len(l.intervals) > 0 && l.intervals[0][1].Before(now.Add(-time.Minute)) {
 		l.intervals = l.intervals[1:]
@@ -249,23 +291,35 @@ func (m *Manager) DispatchLoad(id string) map[string]any {
 		avg = l.duration / time.Duration(l.completed)
 	}
 	if !l.start.IsZero() {
-		running = now.Sub(l.start)
-		occupied = min(time.Minute, running)
+		for t := range l.running {
+			running = max(running, now.Sub(*t))
+		}
+		occupied = min(time.Minute, now.Sub(l.start))
 	}
 	for _, v := range l.intervals {
 		occupied += min(v[1].Sub(v[0]), v[1].Sub(now.Add(-time.Minute)))
 	}
 	waiting := 0
 	pools := map[string]int{}
+	callers := map[string]int{}
 	for _, t := range q.tickets {
 		if t.targets != nil {
 			pools[t.pool]++
+			if len(t.key) == 8 || len(t.key) == 64 {
+				if _, err := hex.DecodeString(t.key); err == nil {
+					callers[t.key[:8]]++
+				}
+			}
 		}
 		if slices.Contains(t.targets, id) {
 			waiting++
 		}
 	}
-	return map[string]any{"queues": pools, "active": !l.start.IsZero(), "running_ms": running.Milliseconds(), "waiting": waiting, "busy_pct": int(100 * occupied / time.Minute), "avg_ms": avg.Milliseconds(), "eta_ms": max(0, avg*time.Duration(waiting)-running).Milliseconds()}
+	serialUntil := ""
+	if l.serialUntil.After(now) {
+		serialUntil = l.serialUntil.UTC().Format(time.RFC3339Nano)
+	}
+	return map[string]any{"queue_callers": callers, "serial_until": serialUntil, "executions": len(l.running), "queues": pools, "active": !l.start.IsZero(), "running_ms": running.Milliseconds(), "waiting": waiting, "busy_pct": int(100 * occupied / time.Minute), "avg_ms": avg.Milliseconds(), "eta_ms": max(0, avg*time.Duration(waiting)-running).Milliseconds()}
 }
 
 func (m *Manager) pickForExecution(ctx context.Context, providers []string, model string, opts executor.Options, tried map[string]struct{}) (a *Auth, e ProviderExecutor, p string, err error) {
@@ -275,6 +329,7 @@ func (m *Manager) pickForExecution(ctx context.Context, providers []string, mode
 	lease := ctx.Value(leaseKey{}).(*executionLease)
 	key, _ := opts.Metadata["quota_key_hash"].(string)
 	err = m.dispatch.wait(ctx, key, func() (*busyPick, error) {
+		lease.limit = 1
 		var pickErr error
 		a, e, p, pickErr = m.pickNextMixed(ctx, providers, model, opts, tried)
 		var busy *busyPick
@@ -285,7 +340,7 @@ func (m *Manager) pickForExecution(ctx context.Context, providers []string, mode
 			return nil, pickErr
 		}
 		lease.id = a.ID
-		lease.release = m.reserveExecution(a.ID)
+		lease.release = m.reserveSlots(a.ID, lease.limit)
 		if lease.release == nil {
 			return &busyPick{pluginapi.SchedulerPickResponse{QueueBusy: []string{a.ID}}}, nil
 		}

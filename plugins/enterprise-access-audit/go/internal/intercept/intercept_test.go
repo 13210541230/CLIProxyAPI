@@ -64,7 +64,7 @@ func TestPhaseOnePathMatrix(t *testing.T) {
 		{"count tokens", "claude", "/v1/messages/count_tokens", false},
 		{"gemini count tokens", "gemini", "/v1beta/models/gemini-2:countTokens", false},
 		{"responses compact", "openai-response", "/v1/responses/compact", false},
-		{"session marker", "openai-response", "/v1/responses", false},
+		{"session marker", "openai-response", "/v1/responses", true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -170,7 +170,7 @@ func TestToolContinuationAudit(t *testing.T) {
 				t.Fatal(err)
 			}
 			record, err := readRecord(manager, req.RequestID)
-			if err != nil || record.TextAvailable || record.Text != "" || record.TextUnavailableReason != "no_new_user_turn" ||
+			if err != nil || !record.TextAvailable || !record.TextFromHistory || record.Text != "earlier question" || record.TextUnavailableReason != "" ||
 				record.Outcome != outcome || record.StatusCode != status || len(record.UpstreamAccounts) != 1 || record.UpstreamAccounts[0] != req.UpstreamAccount {
 				t.Fatalf("continuation record = %+v, error = %v", record, err)
 			}
@@ -224,7 +224,7 @@ func TestAgentIterationWithoutNewUserTurnKeepsFailureMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	record, err := readRecord(manager, request.RequestID)
-	if err != nil || record.Text != "" || record.TextAvailable || record.TextUnavailableReason != "no_new_user_turn" || record.StatusCode != 500 || record.Outcome != "failed" {
+	if err != nil || record.Text != "original user re" || !record.TextAvailable || !record.TextFromHistory || !record.TextTruncated || record.TextUnavailableReason != "" || record.StatusCode != 500 || record.Outcome != "failed" {
 		t.Fatalf("iteration record = %+v, error = %v", record, err)
 	}
 }
@@ -241,7 +241,6 @@ func TestMissingInvalidIdentityAndExcludedPathsDoNotAuditOrEnforce(t *testing.T)
 		{"gemini count tokens", "gemini", "/v1beta/models/gemini:countTokens", "deadbeef", ""},
 		{"responses compact", "openai-response", "/v1/responses/compact", "deadbeef", ""},
 		{"codex compact", "openai-response", "/backend-api/codex/responses/compact", "deadbeef", ""},
-		{"session response", "openai-response", "/v1/responses", "deadbeef", "ws-1"},
 		{"image", "openai", "/v1/images/generations", "deadbeef", ""},
 		{"model list", "openai", "/v1/models", "deadbeef", ""},
 	}
@@ -412,4 +411,15 @@ func contains(value, fragment string) bool {
 		}
 	}
 	return false
+}
+
+func TestContinuationAuditUserOnly(t *testing.T) {
+	h, m := newTestHandler(t)
+	req := Request{RequestID: "tool", SourceFormat: "openai-response", Model: "gpt", Metadata: map[string]any{RequestPathMetadataKey: "/v1/responses", KeyHashMetadataKey: "abcdef12", ExecutionSessionMetadataKey: "ws"}, Body: []byte(`{"input":[{"role":"user","content":"real prompt"},{"role":"assistant","content":"private"},{"type":"function_call_output","output":"private"}]}`)}
+	if _, err := h.Intercept(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readRecord(m, "tool"); err != nil || got.Text != "real prompt" || !got.TextAvailable || !got.TextFromHistory {
+		t.Fatalf("user text missing: %+v %v", got, err)
+	}
 }

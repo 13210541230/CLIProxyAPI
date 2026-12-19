@@ -172,13 +172,17 @@ Included paths:
 |---|---|
 | OpenAI Chat Completions | `/v1/chat/completions` |
 | OpenAI legacy Completions | `/v1/completions` |
-| OpenAI Responses | `/v1/responses` and `/backend-api/codex/responses` without `execution_session_id` |
+| OpenAI Responses | `/v1/responses` and `/backend-api/codex/responses` |
 | Claude Messages | `/v1/messages` |
 | Gemini text | `/v1beta/models/{model}:generateContent` and `:streamGenerateContent` |
 
 Audit records contain the valid Key hash, timestamp, model, source format, request ID, outcome, known status code, and only bounded allowlisted user text. User identity is joined by the Management Center from the separate hash-only metadata projection; it is not copied into the plugin log file. For multi-turn requests, only the latest explicit `role: user` message is retained. Earlier user history, assistant messages, system/developer messages, tools, and media are excluded. Successful, failed, and policy-rejected requests are represented. When the upstream error payload explicitly contains `error.code` or `response.error.code` equal to `cyber_policy`, the failed record is additionally marked with `security_signal: cyber_policy` and may include a bounded, control-character-free `security_message`; generic HTTP 4xx/5xx responses are never inferred as cyber-policy events. Numeric-token legacy prompts are metadata-only with `text_available: false` and `text_unavailable_reason: numeric_prompt`.
 
-The following are explicitly excluded and neither enforce policy nor persist user text: Realtime/WebSocket executions, any request with `execution_session_id`, `/v1/messages/count_tokens`, Gemini `:countTokens`, Responses compact paths, model-list paths, image/video/audio payloads, and every other non-matrix path. System/developer/assistant history, tool parameters, token IDs, media payloads, and raw request JSON are never persisted or returned. A missing or malformed Key hash is outside enterprise-Key scope and is allowed without text persistence.
+The following are explicitly excluded and neither enforce policy nor persist user text: Realtime paths outside the matrix, `/v1/messages/count_tokens`, Gemini `:countTokens`, Responses compact paths, model-list paths, image/video/audio payloads, and every other non-matrix path. System/developer/assistant history, tool parameters, token IDs, media payloads, and raw request JSON are never persisted or returned. A missing or malformed Key hash is outside enterprise-Key scope and is allowed without text persistence.
+
+An execution session ID alone does not exclude a supported request. For continuations without a new turn, the audit can show the most recent eligible user text in this request, marked `text_from_history`. A request without recoverable text retains its reason. This does not backfill older records.
+
+With Codex account protection and plugin scheduling enabled, the host honors a positive saved OAuth concurrency limit. Protected accounts without a limit default to one slot. A local rate-limit freeze blocks new starts and is followed by ten minutes of serial execution. These timers live in the running host. Upgrade the host and plugin together.
 
 Audit is observational and manual only. The plugin does not proactively classify content, scan keywords, automatically block suspicious text, suspend accounts, hide model catalog entries, or change provider availability. Operators can filter `security_signal=cyber_policy` to review requests that the upstream explicitly rejected for that policy, inspect the sanitized upstream policy message, and then use the explicit per-Key model deny policy when a restriction is needed.
 

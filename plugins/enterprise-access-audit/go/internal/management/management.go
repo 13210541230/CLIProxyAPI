@@ -579,6 +579,7 @@ type auditResponse struct {
 	ErrorSummary          string            `json:"error_summary,omitempty"`
 	Text                  string            `json:"text"`
 	TextAvailable         bool              `json:"text_available"`
+	TextFromHistory       bool              `json:"text_from_history,omitempty"`
 	TextUnavailableReason string            `json:"text_unavailable_reason,omitempty"`
 	TextTruncated         bool              `json:"text_truncated"`
 	SecuritySignal        string            `json:"security_signal,omitempty"`
@@ -591,7 +592,7 @@ func auditJSON(record store.AuditRecord, maxTextBytes int) auditResponse {
 		text = string([]byte(text)[:maxTextBytes])
 		record.TextTruncated = true
 	}
-	return auditResponse{Stages: record.Stages, Limit: record.Limit, ID: record.ID, KeyHash: record.KeyHash, CreatedAt: record.CreatedAt.UTC().Format(time.RFC3339), Model: record.Model, SourceFormat: record.SourceFormat, RequestID: record.RequestID, Outcome: record.Outcome, StatusCode: record.StatusCode, ErrorCode: record.ErrorCode, ErrorType: record.ErrorType, ErrorSummary: record.ErrorSummary, UpstreamAccounts: record.UpstreamAccounts, RetryAt: record.RetryAt, RetryAfterSeconds: record.RetryAfterSeconds, Text: text, TextAvailable: record.TextAvailable, TextUnavailableReason: record.TextUnavailableReason, TextTruncated: record.TextTruncated, SecuritySignal: record.SecuritySignal, SecurityMessage: record.SecurityMessage}
+	return auditResponse{TextFromHistory: record.TextFromHistory, Stages: record.Stages, Limit: record.Limit, ID: record.ID, KeyHash: record.KeyHash, CreatedAt: record.CreatedAt.UTC().Format(time.RFC3339), Model: record.Model, SourceFormat: record.SourceFormat, RequestID: record.RequestID, Outcome: record.Outcome, StatusCode: record.StatusCode, ErrorCode: record.ErrorCode, ErrorType: record.ErrorType, ErrorSummary: record.ErrorSummary, UpstreamAccounts: record.UpstreamAccounts, RetryAt: record.RetryAt, RetryAfterSeconds: record.RetryAfterSeconds, Text: text, TextAvailable: record.TextAvailable, TextUnavailableReason: record.TextUnavailableReason, TextTruncated: record.TextTruncated, SecuritySignal: record.SecuritySignal, SecurityMessage: record.SecurityMessage}
 }
 
 func queryHashes(query url.Values, name string) ([]string, error) {

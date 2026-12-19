@@ -16,6 +16,10 @@ const (
 	// binding expires and re-selection becomes allowed. Explicit pool or
 	// account reassignment can also release a stale binding on the next pick.
 	defaultSessionIdleTTL = 2 * time.Hour
+	// recentRecoverySerialDuration protects an account immediately after it
+	// returns from a degraded or frozen scheduler state. A short serial window
+	// lets the account prove stability before configured parallelism resumes.
+	recentRecoverySerialDuration = 10 * time.Minute
 )
 
 // sessionBinding tracks the selected account, its pool assignment, and the
@@ -80,6 +84,8 @@ type Engine struct {
 	mu sync.Mutex
 
 	limits             map[string]Limit
+	lastHealth         map[string]string
+	serialUntil        map[string]time.Time
 	active             map[string]int
 	waiting            map[string]int
 	requests           map[string]admissionRecord
@@ -110,6 +116,7 @@ type engineOptions struct {
 }
 
 type admissionRecord struct {
+	CallerHash string
 	AuthID     string
 	SessionKey string
 	BindingKey string
@@ -130,6 +137,8 @@ func NewEngine(reserve, maxWait time.Duration, sessionFn func(schedulerPickReque
 	}
 	return &Engine{
 		limits:             map[string]Limit{},
+		lastHealth:         map[string]string{},
+		serialUntil:        map[string]time.Time{},
 		active:             map[string]int{},
 		waiting:            map[string]int{},
 		requests:           map[string]admissionRecord{},
@@ -215,6 +224,72 @@ func (e *Engine) Configure(limits map[string]Limit) {
 	e.mu.Unlock()
 }
 
+// ObserveCandidateStates records scheduler health transitions. An account
+// that returns to active after a degraded state is admitted serially for a
+// bounded recovery window, while healthy accounts retain their configured
+// concurrency.
+func (e *Engine) ObserveCandidateStates(candidates []schedulerAuthCandidate) {
+	if e == nil || len(candidates) == 0 {
+		return
+	}
+	now := e.now().UTC()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, candidate := range candidates {
+		authID := strings.TrimSpace(candidate.ID)
+		if authID == "" {
+			continue
+		}
+		status := strings.ToLower(strings.TrimSpace(candidate.Status))
+		previous, seen := e.lastHealth[authID]
+		if seen && isHealthyCandidateStatus(status) && !isHealthyCandidateStatus(previous) && previous != "" {
+			e.serialUntil[authID] = now.Add(recentRecoverySerialDuration)
+		}
+		if status != "" {
+			e.lastHealth[authID] = status
+		}
+	}
+}
+
+func isHealthyCandidateStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "active", "enabled", "ready", "ok", "healthy":
+		return true
+	default:
+		return false
+	}
+}
+
+// The host reports actual freeze deadlines even if a frozen credential
+// disappeared from the candidate list throughout its cooldown.
+func (e *Engine) dispatchCapacities(candidates []schedulerAuthCandidate, serial map[string]any) map[string]int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now := e.now()
+	capacities := make(map[string]int, len(candidates))
+	for _, c := range candidates {
+		if stamp, ok := serial[c.ID].(string); ok {
+			if until, err := time.Parse(time.RFC3339Nano, stamp); err == nil && until.After(e.serialUntil[c.ID]) {
+				e.serialUntil[c.ID] = until
+			}
+		}
+		capacities[c.ID] = max(1, e.effectiveLimitLocked(c.ID, now).Max)
+	}
+	return capacities
+}
+
+func (e *Engine) serialRecoveryLocked(authID string, now time.Time) bool {
+	until := e.serialUntil[authID]
+	if until.IsZero() {
+		return false
+	}
+	if !until.After(now) {
+		delete(e.serialUntil, authID)
+		return false
+	}
+	return true
+}
+
 // SetClock overrides the internal clock and sleep for deterministic tests. It
 // must be called before any concurrent access.
 func (e *Engine) SetClock(now func() time.Time, sleep func(time.Duration)) {
@@ -293,7 +368,7 @@ func (e *Engine) pick(request schedulerPickRequest, strict bool, selection *pool
 		}
 		seen[authID] = struct{}{}
 		e.observeLocked(authID, now)
-		limit := e.limitOf(authID)
+		limit := e.effectiveLimitLocked(authID, now)
 		reserved := len(e.reserved[authID])
 		activeLoad := e.active[authID] + e.waiting[authID] + reserved
 		windowUse := e.windowCountLocked(authID, now)
@@ -436,7 +511,7 @@ func (e *Engine) pick(request schedulerPickRequest, strict bool, selection *pool
 // saturatedLocked reports whether the account currently has no admission
 // budget left, using the same conditions Admit queues on.
 func (e *Engine) saturatedLocked(authID string, now time.Time) bool {
-	limit := e.limitOf(authID)
+	limit := e.effectiveLimitLocked(authID, now)
 	if limit.Max > 0 && e.active[authID] >= limit.Max {
 		return true
 	}
@@ -482,16 +557,10 @@ func (e *Engine) Touch(request schedulerPickRequest) {
 // keep the session on its account. Persistent busy permits provider API-key
 // fallback under PickPool, but never releases an active OAuth binding.
 func (e *Engine) Admit(requestID, authID, sessionKey string, bindingKeys ...string) (code string, status int, retryable bool, admitted bool) {
-	return e.admit(requestID, authID, sessionKey, true, bindingKeys...)
+	return e.admit(requestID, authID, sessionKey, "", true, bindingKeys...)
 }
 
-// observeRequest retains execution telemetry while scheduling/admission is
-// disabled. It never queues or enforces saved account limits.
-func (e *Engine) observeRequest(requestID, authID, sessionKey string) {
-	e.admit(requestID, authID, sessionKey, false)
-}
-
-func (e *Engine) admit(requestID, authID, sessionKey string, enforce bool, bindingKeys ...string) (code string, status int, retryable bool, admitted bool) {
+func (e *Engine) admit(requestID, authID, sessionKey, callerHash string, enforce bool, bindingKeys ...string) (code string, status int, retryable bool, admitted bool) {
 	if e == nil {
 		return "account_pool_unavailable", 503, true, false
 	}
@@ -501,7 +570,7 @@ func (e *Engine) admit(requestID, authID, sessionKey string, enforce bool, bindi
 	}
 	now := e.now().UTC()
 	deadline := now.Add(e.cfg.MaxWait)
-	record := admissionRecord{AuthID: authID, SessionKey: sessionKey}
+	record := admissionRecord{AuthID: authID, SessionKey: sessionKey, CallerHash: callerHash}
 	if len(bindingKeys) > 0 {
 		record.BindingKey = bindingKeys[0]
 	}
@@ -509,7 +578,7 @@ func (e *Engine) admit(requestID, authID, sessionKey string, enforce bool, bindi
 	for {
 		e.mu.Lock()
 		e.pruneLocked(now)
-		limit := e.limitOf(authID)
+		limit := e.effectiveLimitLocked(authID, now)
 
 		if record, exists := e.requests[requestID]; exists {
 			if record.AuthID == authID {
@@ -600,7 +669,7 @@ func (e *Engine) waitForSlot(requestID, authID string, waiterEpoch uint64, deadl
 			return
 		}
 		now := e.now()
-		limit := e.limitOf(authID)
+		limit := e.effectiveLimitLocked(authID, now)
 		windowUse := 0
 		if limit.Max15s > 0 {
 			windowUse = e.windowCountLocked(authID, now)
@@ -644,32 +713,89 @@ func (e *Engine) Complete(requestID string) {
 
 // StateSnapshot returns per-auth diagnostics.
 type StateSnapshot struct {
-	Active        int     `json:"active"`
-	Waiting       int     `json:"waiting"`
-	Reserved      int     `json:"reserved"`
-	WindowHit     int     `json:"windowHit"`
-	AverageActive float64 `json:"averageActive"`
-	BorrowReady   bool    `json:"borrowReady"`
-	Borrowable    bool    `json:"borrowable"`
-	Limit         Limit   `json:"-"`
+	Active         int     `json:"active"`
+	Waiting        int     `json:"waiting"`
+	Reserved       int     `json:"reserved"`
+	WindowHit      int     `json:"windowHit"`
+	AverageActive  float64 `json:"averageActive"`
+	BorrowReady    bool    `json:"borrowReady"`
+	Borrowable     bool    `json:"borrowable"`
+	SerialRecovery bool    `json:"serialRecovery"`
+	SerialUntil    string  `json:"serialUntil,omitempty"`
+	// Only canonical key prefixes are returned, never session IDs.
+	ActiveCallers  map[string]int `json:"activeCallers,omitempty"`
+	WaitingCallers map[string]int `json:"waitingCallers,omitempty"`
+	Limit          Limit          `json:"-"`
 }
 
 // Snapshot returns per-auth concurrency diagnostics for management display.
 func (e *Engine) Snapshot(authID string) StateSnapshot {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.snapshotLocked(authID)
+}
+
+func (e *Engine) snapshots() map[string]StateSnapshot {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.pruneLocked(e.now())
+	ids := map[string]bool{}
+	for id := range e.limits {
+		ids[id] = true
+	}
+	for id := range e.active {
+		ids[id] = true
+	}
+	for id := range e.waiting {
+		ids[id] = true
+	}
+	for id := range e.reserved {
+		ids[id] = true
+	}
+	for id := range e.serialUntil {
+		ids[id] = true
+	}
+	states := make(map[string]StateSnapshot, len(ids))
+	for id := range ids {
+		states[id] = e.snapshotLocked(id)
+	}
+	return states
+}
+
+func (e *Engine) snapshotLocked(authID string) StateSnapshot {
 	now := e.now()
 	e.pruneLocked(now)
 	mean, ready := e.observeLocked(authID, now).mean(now)
+	callers := func(records map[string]admissionRecord) map[string]int {
+		var counts map[string]int
+		for _, r := range records {
+			if r.AuthID == authID && r.CallerHash != "" {
+				if counts == nil {
+					counts = map[string]int{}
+				}
+				counts[r.CallerHash]++
+			}
+		}
+		return counts
+	}
+	serialRecovery := e.serialRecoveryLocked(authID, now)
+	serialUntil := ""
+	if serialRecovery {
+		serialUntil = e.serialUntil[authID].UTC().Format(time.RFC3339)
+	}
 	return StateSnapshot{
-		Active:        e.active[authID],
-		Waiting:       e.waiting[authID],
-		Reserved:      len(e.reserved[authID]),
-		WindowHit:     e.windowCountLocked(authID, now),
-		AverageActive: mean,
-		BorrowReady:   ready,
-		Borrowable:    e.borrowableLocked(authID, now),
-		Limit:         e.limitOf(authID),
+		Active:         e.active[authID],
+		Waiting:        e.waiting[authID],
+		Reserved:       len(e.reserved[authID]),
+		WindowHit:      e.windowCountLocked(authID, now),
+		AverageActive:  mean,
+		BorrowReady:    ready,
+		Borrowable:     e.borrowableLocked(authID, now),
+		SerialRecovery: serialRecovery,
+		SerialUntil:    serialUntil,
+		ActiveCallers:  callers(e.requests),
+		WaitingCallers: callers(e.pendingSessions),
+		Limit:          e.effectiveLimitLocked(authID, now),
 	}
 }
 
@@ -677,6 +803,14 @@ func (e *Engine) Snapshot(authID string) StateSnapshot {
 // account is not explicitly managed.
 func (e *Engine) limitOf(authID string) Limit {
 	return e.limits[authID]
+}
+
+func (e *Engine) effectiveLimitLocked(authID string, now time.Time) Limit {
+	limit := e.limitOf(authID)
+	if e.serialRecoveryLocked(authID, now) {
+		limit.Max = 1
+	}
+	return limit
 }
 
 func (e *Engine) reserveLocked(authID, requestID string, now time.Time) {

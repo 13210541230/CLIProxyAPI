@@ -477,6 +477,7 @@ func (m *Manager) freezeRateLimitedAccount(source *Auth, until time.Time) {
 		return
 	}
 	current.localRateLimitUntil = until
+	m.protectRecovery(source.ID, until)
 	current.Generation++
 	snapshot := current.Clone()
 	m.mu.Unlock()

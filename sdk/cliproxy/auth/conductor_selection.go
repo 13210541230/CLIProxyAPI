@@ -1092,15 +1092,27 @@ func (m *Manager) pickViaPluginScheduler(ctx context.Context, scheduler PluginSc
 	}
 	if lease, _ := ctx.Value(leaseKey{}).(*executionLease); lease != nil && m.CodexAccountProtectionEnabled(providers) {
 		busy := map[string]any{}
+		counts := map[string]any{}
+		recoveries := map[string]any{}
+		m.dispatch.mu.Lock()
 		for _, c := range req.Candidates {
-			if _, ok := m.accountExecutions.Load(c.ID); ok {
-				busy[c.ID] = true
+			if l := m.dispatch.loads[c.ID]; l != nil {
+				if n := len(l.running); n > 0 {
+					busy[c.ID] = true
+					counts[c.ID] = n
+				}
+				if l.serialUntil.After(time.Now()) {
+					recoveries[c.ID] = l.serialUntil.UTC().Format(time.RFC3339Nano)
+				}
 			}
 		}
+		m.dispatch.mu.Unlock()
 		if req.Options.Metadata == nil {
 			req.Options.Metadata = map[string]any{}
 		}
 		req.Options.Metadata["pool_busy_accounts"] = busy
+		req.Options.Metadata["pool_active_counts"] = counts
+		req.Options.Metadata["pool_serial_until"] = recoveries
 	}
 	resp, handled, errPick := scheduler.PickAuth(ctx, req)
 	if errPick != nil && len(resp.QueueBusy) > 0 && ctx.Value(leaseKey{}) != nil && m.CodexAccountProtectionEnabled(providers) {
@@ -1135,6 +1147,9 @@ func (m *Manager) pickViaPluginScheduler(ctx context.Context, scheduler PluginSc
 	}
 	if resp.Decision == pluginapi.SchedulerDecisionSelected || (resp.Decision == "" && resp.AuthID != "") {
 		if selected := pickSchedulerAuthByID(candidates, resp.AuthID); selected != nil {
+			if lease, _ := ctx.Value(leaseKey{}).(*executionLease); lease != nil && resp.ExecutionLimit > 0 {
+				lease.limit = resp.ExecutionLimit
+			}
 			transientScope(ctx).rememberPoolAccounts(resp.CooldownScope)
 			keepSelectionID = true
 			return selected, true, nil

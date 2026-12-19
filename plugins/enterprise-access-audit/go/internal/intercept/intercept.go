@@ -106,7 +106,7 @@ func (h *Handler) Intercept(ctx context.Context, req Request) (Response, error) 
 	if errHash != nil {
 		return response, nil
 	}
-	text, errExtract := extract.Extract(req.SourceFormat, path, req.Body)
+	text, errExtract := extract.ForAudit(req.SourceFormat, path, req.Body)
 	if errExtract != nil {
 		// Keep a metadata-only row for a valid identity, but never store malformed bytes.
 		text.Text = ""
@@ -150,6 +150,7 @@ func (h *Handler) Intercept(ctx context.Context, req Request) (Response, error) 
 			Outcome:               "pending",
 			Text:                  text.Text,
 			TextAvailable:         text.TextAvailable,
+			TextFromHistory:       text.FromHistory,
 			TextUnavailableReason: text.TextUnavailableReason,
 		}
 		if req.UpstreamAccount != "" {
@@ -282,7 +283,7 @@ func (h *Handler) consumeAuditSkipped(requestID string) bool {
 
 func phaseOnePath(sourceFormat string, metadata map[string]any) (string, bool) {
 	path, ok := metadataString(metadata, RequestPathMetadataKey)
-	if !ok || path == "" || metadataValuePresent(metadata, ExecutionSessionMetadataKey) {
+	if !ok || path == "" {
 		return "", false
 	}
 	switch path {

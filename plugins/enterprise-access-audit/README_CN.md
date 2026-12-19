@@ -373,7 +373,11 @@ GET /v0/resource/plugins/enterprise-access-audit/ui
 - 原始请求 JSON；
 - Authorization 头和原始 API Key。
 
-Realtime/WebSocket、带 `execution_session_id` 的会话、token-count、模型列表、媒体请求及其他不在第一阶段路径矩阵内的请求不会保存用户文本，也不会应用本插件的 Enterprise Key 审计策略。
+支持的接口携带会话 ID 时仍会审计。续写请求没有新用户输入时，仅从本次请求携带的历史消息中提取最近一条有效用户文本，并标明来源。没有可提取文本时保留原因，旧记录不回填。
+
+同时启用 Codex 账号保护和插件调度时，绿色 OAuth 账号按已保存的正并发上限执行，未设置正值的受保护账号默认串行。限流冻结期间不接收新请求，解冻后串行 10 分钟。保护计时保存在主程序进程内。主程序和插件需一起更新。
+
+矩阵外的实时接口、token-count、模型列表、媒体请求及其他不在第一阶段路径矩阵内的请求不会保存用户文本，也不会应用本插件的 Enterprise Key 审计策略。
 
 ### cyber_policy 安全信号
 

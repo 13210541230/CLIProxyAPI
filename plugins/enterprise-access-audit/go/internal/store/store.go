@@ -57,6 +57,7 @@ type AuditRecord struct {
 	ErrorSummary          string
 	Text                  string
 	TextAvailable         bool
+	TextFromHistory       bool
 	TextUnavailableReason string
 	TextTruncated         bool
 	SecuritySignal        string

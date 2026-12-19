@@ -12,11 +12,22 @@ import (
 type Result struct {
 	Text                  string
 	TextAvailable         bool
+	FromHistory           bool
 	TextUnavailableReason string
 }
 
 // Extract selects a strict protocol/path extractor and never falls back to raw JSON.
 func Extract(sourceFormat, requestPath string, body []byte) (Result, error) {
+	return extract(sourceFormat, requestPath, body, false)
+}
+
+// ForAudit can display the last explicit user message in a continuation.
+// Do not infer a prompt from a session ID or reuse text from other requests.
+func ForAudit(sourceFormat, requestPath string, body []byte) (Result, error) {
+	return extract(sourceFormat, requestPath, body, true)
+}
+
+func extract(sourceFormat, requestPath string, body []byte, history bool) (Result, error) {
 	var payload any
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return Result{TextUnavailableReason: "malformed_json"}, fmt.Errorf("decode %s request body: %w", sourceFormat, err)
@@ -25,21 +36,48 @@ func Extract(sourceFormat, requestPath string, body []byte) (Result, error) {
 	if !ok {
 		return Result{TextUnavailableReason: "unsupported_payload"}, nil
 	}
+	var result Result
+	var field string
+	var selectText func(map[string]any) Result
 	switch requestPath {
 	case "/v1/chat/completions":
-		return chat(root), nil
+		field, selectText = "messages", chat
 	case "/v1/completions":
 		return completions(root), nil
 	case "/v1/responses", "/backend-api/codex/responses":
-		return responses(root), nil
+		field, selectText = "input", responses
 	case "/v1/messages":
-		return claude(root), nil
+		field, selectText = "messages", claude
 	default:
-		if strings.HasPrefix(requestPath, "/v1beta/models/") {
-			return gemini(root), nil
+		if !strings.HasPrefix(requestPath, "/v1beta/models/") {
+			return Result{TextUnavailableReason: "unsupported_path"}, nil
+		}
+		field, selectText = "contents", gemini
+	}
+	result = selectText(root)
+	if !history || result.TextUnavailableReason != "no_new_user_turn" && result.TextUnavailableReason != "no_user_text" {
+		return result, nil
+	}
+	items := array(root[field])
+	for i := len(items) - 2; i >= 0; i-- {
+		item, _ := items[i].(map[string]any)
+		if !strings.EqualFold(stringValue(item["role"]), "user") {
+			continue
+		}
+		if field == "input" {
+			switch stringValue(item["type"]) {
+			case "", "message", "input_text":
+			default:
+				continue
+			}
+		}
+		previous := selectText(map[string]any{field: items[i : i+1]})
+		if previous.TextAvailable {
+			previous.FromHistory = true
+			return previous, nil
 		}
 	}
-	return Result{TextUnavailableReason: "unsupported_path"}, nil
+	return result, nil
 }
 
 func chat(root map[string]any) Result {
@@ -194,6 +232,22 @@ func latestResponsesUser(items []any) Result {
 func cleanedTextResult(parts []string) (Result, bool) {
 	if len(parts) == 0 {
 		return Result{TextUnavailableReason: "no_user_text"}, false
+	}
+	// Clients can send a framework reminder and a user query as sibling blocks.
+	// Extract complete query wrappers only from allowlisted user text parts.
+	var queries []string
+	for _, part := range parts {
+		query, ok := strings.CutPrefix(strings.TrimSpace(part), "<user_query>")
+		if !ok {
+			continue
+		}
+		query, ok = strings.CutSuffix(query, "</user_query>")
+		if ok && !strings.Contains(query, "</user_query>") {
+			queries = append(queries, strings.TrimSpace(query))
+		}
+	}
+	if len(queries) > 0 {
+		parts = queries
 	}
 	raw := strings.Join(parts, "\n")
 	text, ok := textclean.Clean(raw)

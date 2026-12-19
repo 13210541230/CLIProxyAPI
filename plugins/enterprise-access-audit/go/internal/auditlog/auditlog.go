@@ -44,6 +44,7 @@ type Record struct {
 	ErrorSummary          string            `json:"error_summary,omitempty"`
 	Text                  string            `json:"text"`
 	TextAvailable         bool              `json:"text_available"`
+	TextFromHistory       bool              `json:"text_from_history,omitempty"`
 	TextUnavailableReason string            `json:"text_unavailable_reason,omitempty"`
 	TextTruncated         bool              `json:"text_truncated"`
 	SecuritySignal        string            `json:"security_signal,omitempty"`
@@ -664,7 +665,8 @@ func mergeDraft(current, next Record) Record {
 		}
 	}
 	next.UpstreamAccounts = accounts
-	if current.TextAvailable && !next.TextAvailable {
+	if current.TextAvailable && (!next.TextAvailable || next.TextFromHistory) {
+		next.TextFromHistory = current.TextFromHistory
 		next.Text = current.Text
 		next.TextAvailable = true
 		next.TextUnavailableReason = current.TextUnavailableReason
@@ -686,6 +688,7 @@ func mergeFinal(draft, final Record) Record {
 	final.CreatedAt = draft.CreatedAt
 	final.Text = draft.Text
 	final.TextAvailable = draft.TextAvailable
+	final.TextFromHistory = draft.TextFromHistory
 	final.TextUnavailableReason = draft.TextUnavailableReason
 	final.TextTruncated = draft.TextTruncated
 	if final.Model == "" {

@@ -641,6 +641,7 @@ const (
 
 // SchedulerPickResponse returns a scheduler plugin routing decision.
 type SchedulerPickResponse struct {
+	ExecutionLimit int `json:",omitempty"`
 	// CooldownScope identifies the rejected policy targets for host-side diagnosis only.
 	QueuePool     string
 	QueueSeconds  int
@@ -680,40 +681,46 @@ type SchedulerPickResponse struct {
 // UnmarshalJSON supports both Go struct field names and snake_case field names.
 func (r *SchedulerPickResponse) UnmarshalJSON(data []byte) error {
 	type rawResponse struct {
-		QueuePool        string
-		QueueSeconds     int
-		QueueMax         int
-		QueueKeyMax      int
-		QueueOff         bool
-		QueueBusy        []string
-		CooldownScope    []string
-		AltCooldownScope []string           `json:"cooldown_scope"`
-		Decision         *SchedulerDecision `json:"Decision"`
-		AltDecision      *SchedulerDecision `json:"decision"`
-		AuthID           *string            `json:"AuthID"`
-		AltAuthID        *string            `json:"auth_id"`
-		DelegateBuiltin  *string            `json:"DelegateBuiltin"`
-		AltDelegate      *string            `json:"delegate_builtin"`
-		ErrorCode        *string            `json:"ErrorCode"`
-		AltErrorCode     *string            `json:"error_code"`
-		HTTPStatus       *int               `json:"HTTPStatus"`
-		AltHTTPStatus    *int               `json:"http_status"`
-		Retryable        *bool              `json:"Retryable"`
-		AltRetryable     *bool              `json:"retryable"`
-		Reason           *string            `json:"Reason"`
-		AltReason        *string            `json:"reason"`
-		Handled          *bool              `json:"Handled"`
-		AltHandled       *bool              `json:"handled"`
-		Reject           *bool              `json:"Reject"`
-		AltReject        *bool              `json:"reject"`
-		RejectReason     *string            `json:"RejectReason"`
-		AltRejectReason  *string            `json:"reject_reason"`
-		RejectCode       *string            `json:"RejectCode"`
-		AltRejectCode    *string            `json:"reject_code"`
+		ExecutionLimit    int
+		AltExecutionLimit int `json:"execution_limit"`
+		QueuePool         string
+		QueueSeconds      int
+		QueueMax          int
+		QueueKeyMax       int
+		QueueOff          bool
+		QueueBusy         []string
+		CooldownScope     []string
+		AltCooldownScope  []string           `json:"cooldown_scope"`
+		Decision          *SchedulerDecision `json:"Decision"`
+		AltDecision       *SchedulerDecision `json:"decision"`
+		AuthID            *string            `json:"AuthID"`
+		AltAuthID         *string            `json:"auth_id"`
+		DelegateBuiltin   *string            `json:"DelegateBuiltin"`
+		AltDelegate       *string            `json:"delegate_builtin"`
+		ErrorCode         *string            `json:"ErrorCode"`
+		AltErrorCode      *string            `json:"error_code"`
+		HTTPStatus        *int               `json:"HTTPStatus"`
+		AltHTTPStatus     *int               `json:"http_status"`
+		Retryable         *bool              `json:"Retryable"`
+		AltRetryable      *bool              `json:"retryable"`
+		Reason            *string            `json:"Reason"`
+		AltReason         *string            `json:"reason"`
+		Handled           *bool              `json:"Handled"`
+		AltHandled        *bool              `json:"handled"`
+		Reject            *bool              `json:"Reject"`
+		AltReject         *bool              `json:"reject"`
+		RejectReason      *string            `json:"RejectReason"`
+		AltRejectReason   *string            `json:"reject_reason"`
+		RejectCode        *string            `json:"RejectCode"`
+		AltRejectCode     *string            `json:"reject_code"`
 	}
 	var raw rawResponse
 	if errUnmarshal := json.Unmarshal(data, &raw); errUnmarshal != nil {
 		return errUnmarshal
+	}
+	r.ExecutionLimit = raw.ExecutionLimit
+	if r.ExecutionLimit == 0 {
+		r.ExecutionLimit = raw.AltExecutionLimit
 	}
 	r.QueuePool = raw.QueuePool
 	r.QueueSeconds = raw.QueueSeconds
