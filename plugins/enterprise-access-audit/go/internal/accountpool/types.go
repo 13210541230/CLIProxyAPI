@@ -7,6 +7,7 @@ import (
 
 // schedulerPickRequest mirrors the host SchedulerPickRequest wire shape.
 type schedulerPickRequest struct {
+	affinity   AffinityPolicy
 	Provider   string
 	Providers  []string
 	Model      string
@@ -31,13 +32,14 @@ type schedulerAuthCandidate struct {
 
 // schedulerPickResponse mirrors the host SchedulerPickResponse wire shape.
 type schedulerPickResponse struct {
-	ExecutionLimit int `json:",omitempty"`
-	QueuePool      string
-	QueueSeconds   int
-	QueueMax       int
-	QueueKeyMax    int
-	QueueOff       bool
-	QueueBusy      []string
+	RecoveryMinutes int `json:",omitempty"`
+	ExecutionLimit  int `json:",omitempty"`
+	QueuePool       string
+	QueueSeconds    int
+	QueueMax        int
+	QueueKeyMax     int
+	QueueOff        bool
+	QueueBusy       []string
 
 	CooldownScope   []string `json:",omitempty"`
 	Decision        string

@@ -31,6 +31,7 @@ type accountLoad struct {
 	start       time.Time
 	running     map[*time.Time]struct{}
 	serialUntil time.Time
+	thawedAt    time.Time
 	completed   int64
 	duration    time.Duration
 	intervals   [][2]time.Time
@@ -266,8 +267,9 @@ func (m *Manager) protectRecovery(id string, until time.Time) {
 	if q.loads[id] == nil {
 		q.loads[id] = &accountLoad{}
 	}
-	if end := until.Add(10 * time.Minute); end.After(q.loads[id].serialUntil) {
-		q.loads[id].serialUntil = end
+	if until.After(q.loads[id].thawedAt) {
+		q.loads[id].thawedAt = until
+		q.loads[id].serialUntil = until.Add(10 * time.Minute)
 	}
 }
 
@@ -319,7 +321,11 @@ func (m *Manager) DispatchLoad(id string) map[string]any {
 	if l.serialUntil.After(now) {
 		serialUntil = l.serialUntil.UTC().Format(time.RFC3339Nano)
 	}
-	return map[string]any{"queue_callers": callers, "serial_until": serialUntil, "executions": len(l.running), "queues": pools, "active": !l.start.IsZero(), "running_ms": running.Milliseconds(), "waiting": waiting, "busy_pct": int(100 * occupied / time.Minute), "avg_ms": avg.Milliseconds(), "eta_ms": max(0, avg*time.Duration(waiting)-running).Milliseconds()}
+	thawedAt := ""
+	if l.thawedAt.After(now.Add(-24 * time.Hour)) {
+		thawedAt = l.thawedAt.UTC().Format(time.RFC3339Nano)
+	}
+	return map[string]any{"thawed_at": thawedAt, "queue_callers": callers, "serial_until": serialUntil, "executions": len(l.running), "queues": pools, "active": !l.start.IsZero(), "running_ms": running.Milliseconds(), "waiting": waiting, "busy_pct": int(100 * occupied / time.Minute), "avg_ms": avg.Milliseconds(), "eta_ms": max(0, avg*time.Duration(waiting)-running).Milliseconds()}
 }
 
 func (m *Manager) pickForExecution(ctx context.Context, providers []string, model string, opts executor.Options, tried map[string]struct{}) (a *Auth, e ProviderExecutor, p string, err error) {
@@ -331,7 +337,9 @@ func (m *Manager) pickForExecution(ctx context.Context, providers []string, mode
 	start := time.Now()
 	err = m.dispatch.wait(ctx, key, func() (*busyPick, error) {
 		if opts.Metadata["pool_portable"] == true {
-			opts.Metadata["pool_grace_elapsed"] = time.Since(start) >= 3*time.Second
+			elapsed := time.Since(start)
+			opts.Metadata["pool_wait_ms"] = elapsed.Milliseconds()
+			opts.Metadata["pool_grace_elapsed"] = elapsed >= 3*time.Second
 		}
 		lease.limit = 1
 		var pickErr error

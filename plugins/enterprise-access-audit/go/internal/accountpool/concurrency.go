@@ -86,6 +86,8 @@ type Engine struct {
 
 	limits             map[string]Limit
 	lastHealth         map[string]string
+	thawedAt           map[string]time.Time
+	recovery           map[string]int
 	serialUntil        map[string]time.Time
 	active             map[string]int
 	waiting            map[string]int
@@ -139,6 +141,7 @@ func NewEngine(reserve, maxWait time.Duration, sessionFn func(schedulerPickReque
 	return &Engine{
 		limits:             map[string]Limit{},
 		lastHealth:         map[string]string{},
+		thawedAt:           map[string]time.Time{},
 		serialUntil:        map[string]time.Time{},
 		active:             map[string]int{},
 		waiting:            map[string]int{},
@@ -244,7 +247,7 @@ func (e *Engine) ObserveCandidateStates(candidates []schedulerAuthCandidate) {
 		status := strings.ToLower(strings.TrimSpace(candidate.Status))
 		previous, seen := e.lastHealth[authID]
 		if seen && isHealthyCandidateStatus(status) && !isHealthyCandidateStatus(previous) && previous != "" {
-			e.serialUntil[authID] = now.Add(recentRecoverySerialDuration)
+			e.recordThawLocked(authID, now)
 		}
 		if status != "" {
 			e.lastHealth[authID] = status
@@ -261,15 +264,63 @@ func isHealthyCandidateStatus(status string) bool {
 	}
 }
 
+// Shared credentials must satisfy every enabled pool's protection window.
+func (e *Engine) configureRecovery(p Policy) {
+	durations := map[string]int{"": p.affinity().RecoveryMinutes}
+	pools := map[string]int{}
+	for _, pool := range p.Pools {
+		if pool.Enabled {
+			pools[pool.ID] = durations[""]
+			if pool.Affinity != nil {
+				pools[pool.ID] = pool.Affinity.RecoveryMinutes
+			}
+		}
+	}
+	for _, m := range p.Members {
+		if m.Enabled && pools[m.PoolID] > 0 {
+			durations[m.AuthID] = max(durations[m.AuthID], pools[m.PoolID])
+		}
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.recovery = durations
+	for id, t := range e.thawedAt {
+		e.recordThawLocked(id, t)
+	}
+}
+func (e *Engine) recoveryMinutes(id string) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.minutesLocked(id)
+}
+func (e *Engine) minutesLocked(id string) int {
+	if v := e.recovery[id]; v > 0 {
+		return v
+	}
+	if v := e.recovery[""]; v > 0 {
+		return v
+	}
+	return int(recentRecoverySerialDuration / time.Minute)
+}
+func (e *Engine) recordThawLocked(id string, t time.Time) {
+	e.thawedAt[id] = t
+	e.serialUntil[id] = t.Add(time.Duration(e.minutesLocked(id)) * time.Minute)
+}
+
 // The host reports actual freeze deadlines even if a frozen credential
 // disappeared from the candidate list throughout its cooldown.
-func (e *Engine) dispatchCapacities(candidates []schedulerAuthCandidate, serial map[string]any) map[string]int {
+func (e *Engine) dispatchCapacities(candidates []schedulerAuthCandidate, serial map[string]any, raw any) map[string]int {
+	thawed, _ := raw.(map[string]any)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	now := e.now()
 	capacities := make(map[string]int, len(candidates))
 	for _, c := range candidates {
-		if stamp, ok := serial[c.ID].(string); ok {
+		if stamp, ok := thawed[c.ID].(string); ok {
+			if t, err := time.Parse(time.RFC3339Nano, stamp); err == nil && t.After(e.thawedAt[c.ID]) {
+				e.recordThawLocked(c.ID, t)
+			}
+		} else if stamp, ok := serial[c.ID].(string); ok {
 			if until, err := time.Parse(time.RFC3339Nano, stamp); err == nil && until.After(e.serialUntil[c.ID]) {
 				e.serialUntil[c.ID] = until
 			}
@@ -338,6 +389,42 @@ func (e *Engine) pickPool(request schedulerPickRequest, primary map[string]struc
 	return id, decline, selection.cooldownScope
 }
 
+func (p AffinityPolicy) canSwitch(meta map[string]any, id, retry string, busy, frozen map[string]any) bool {
+	quota, _ := meta["pool_quota_accounts"].(map[string]any)
+	if retry == id && retry != "" {
+		switch meta["pool_retry_reason"] {
+		case "disabled":
+			return p.SwitchDisabled
+		case "quota":
+			return p.SwitchQuota
+		case "frozen":
+			return p.SwitchFrozen
+		}
+	}
+	if quota[id] == true {
+		return p.SwitchQuota
+	}
+	if frozen[id] == true {
+		return p.SwitchFrozen
+	}
+	if retry == id && retry != "" {
+		return true
+	}
+	if busy[id] != true {
+		return p.SwitchDisabled
+	}
+	switch elapsed := meta["pool_wait_ms"].(type) {
+	case float64:
+		return elapsed >= float64(1000*p.BusySeconds)
+	case int:
+		return elapsed >= 1000*p.BusySeconds
+	case int64:
+		return elapsed >= int64(1000*p.BusySeconds)
+	default:
+		return p.BusySeconds == 0 || meta["pool_grace_elapsed"] == true
+	}
+}
+
 func (e *Engine) pick(request schedulerPickRequest, strict bool, selection *poolSelection) (string, string) {
 	if e == nil || len(request.Candidates) == 0 && selection == nil && !strict {
 		return "", ""
@@ -403,8 +490,16 @@ func (e *Engine) pick(request schedulerPickRequest, strict bool, selection *pool
 	_, eligible := seen[bound.AuthID]
 	moved := selection != nil && selection.needsRebind(bound)
 	unavailable := !eligible || retrySource != "" && bound.AuthID == retrySource || frozen[bound.AuthID] == true
-	switchNow := portable && (busy[bound.AuthID] != true || request.Options.Metadata["pool_grace_elapsed"] == true || retrySource != "" || frozen[bound.AuthID] == true)
-	migrate := strict && bound.AuthID != "" && !bound.Borrowed && !moved && unavailable && switchNow
+	policy := request.affinity
+	if policy.Mode == "" {
+		policy = Policy{}.affinity()
+	}
+	rebalance := portable && policy.Mode == "off"
+	switchNow := portable && (rebalance || policy.Mode == "smart" && policy.canSwitch(request.Options.Metadata, bound.AuthID, retrySource, busy, frozen))
+	migrate := strict && bound.AuthID != "" && !bound.Borrowed && !moved && (unavailable || rebalance) && switchNow
+	if strict && unavailable && !migrate && !moved && bound.AuthID != "" && classified {
+		delete(seen, bound.AuthID)
+	}
 	if migrate {
 		// Do not release the old binding until an eligible same-pool slot
 		// has been reserved. A failed move must never grant borrowing rights.
@@ -413,7 +508,7 @@ func (e *Engine) pick(request schedulerPickRequest, strict bool, selection *pool
 		}
 		spare := loads[:0]
 		for _, load := range loads {
-			if load.AuthID == bound.AuthID || load.AuthID == retrySource || load.Pressure >= 1_000_000 || e.waiting[load.AuthID] > 0 || e.serialRecoveryLocked(load.AuthID, now) {
+			if load.AuthID == bound.AuthID && unavailable || load.AuthID == retrySource || !rebalance && (load.Pressure >= 1_000_000 || e.waiting[load.AuthID] > 0 || e.serialRecoveryLocked(load.AuthID, now)) {
 				continue
 			}
 			if selection != nil {

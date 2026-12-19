@@ -203,6 +203,8 @@ func (m *Manager) setPoolRetrySource(ctx context.Context, opts cliproxyexecutor.
 	delete(opts.Metadata, "pool_account_switch_allowed")
 	delete(opts.Metadata, "pool_portable")
 	delete(opts.Metadata, "pool_grace_elapsed")
+	delete(opts.Metadata, "pool_wait_ms")
+	delete(opts.Metadata, "pool_retry_reason")
 	if !m.CodexAccountProtectionEnabled(providers) {
 		return
 	}
@@ -228,7 +230,18 @@ func (m *Manager) setPoolRetrySource(ctx context.Context, opts cliproxyexecutor.
 		return
 	}
 	switch statusCodeFromError(err) {
-	case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable:
+	case http.StatusUnauthorized, http.StatusForbidden:
+		opts.Metadata["pool_retry_reason"] = "disabled"
+	case http.StatusPaymentRequired:
+		opts.Metadata["pool_retry_reason"] = "quota"
+	case http.StatusTooManyRequests:
+		message := strings.ToLower(err.Error())
+		if strings.Contains(message, "usage_limit_reached") || strings.Contains(message, "quota") || strings.Contains(message, "credit") {
+			opts.Metadata["pool_retry_reason"] = "quota"
+		} else {
+			opts.Metadata["pool_retry_reason"] = "frozen"
+		}
+	case http.StatusBadGateway, http.StatusServiceUnavailable:
 	default:
 		return
 	}

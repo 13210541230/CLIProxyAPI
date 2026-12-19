@@ -172,3 +172,80 @@ func TestRecoveryFromHostWithNoErrorCandidate(t *testing.T) {
 	}
 	svc.Complete("one")
 }
+
+func TestPoolOverridesAndSharedRecovery(t *testing.T) {
+	s := newLayeredService(t, true, nil)
+	raw := []byte(`{"policy":{"version":1,"provider":"codex","affinity":{"mode":"strict","recoveryMinutes":20},"pools":[{"id":"main","name":"Main","enabled":true,"affinity":{"mode":"off","recoveryMinutes":2}},{"id":"aux","name":"Aux","enabled":true}],"members":[{"poolId":"main","authId":"a","enabled":true},{"poolId":"main","authId":"b","enabled":true},{"poolId":"aux","authId":"a","enabled":true}],"bindings":[{"apiKeyHash":"abcd1234","poolId":"main"}]}}`)
+	if _, err := s.Apply(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	s.engine.Configure(map[string]Limit{"a": {Max: 3}, "b": {Max: 3}})
+	meta := map[string]any{metadataKeyHash: "abcd1234", "pool_portable": true}
+	req := schedulerPickRequest{Provider: "codex", Options: schedulerOptions{Headers: map[string][]string{"x-session-id": {"one"}}, Metadata: meta}, Candidates: []schedulerAuthCandidate{oauthCandidate("a", 0)}}
+	if got := s.Pick(req); got.AuthID != "a" || got.RecoveryMinutes != 20 {
+		t.Fatalf("initial %+v", got)
+	}
+	req.Candidates = append(req.Candidates, oauthCandidate("b", 0))
+	meta["pool_busy_accounts"] = map[string]any{"a": true}
+	meta["pool_portable"] = false
+	if got := s.Pick(req); got.AuthID != "" {
+		t.Fatalf("stateful moved %+v", got)
+	}
+	meta["pool_portable"] = true
+	if got := s.Pick(req); got.AuthID != "b" || got.RecoveryMinutes != 2 {
+		t.Fatalf("off %+v", got)
+	}
+	stamp := time.Now().Add(-3 * time.Minute).Format(time.RFC3339Nano)
+	meta["pool_thawed_at"] = map[string]any{"a": stamp, "b": stamp}
+	s.Pick(req)
+	if !s.engine.Snapshot("a").SerialRecovery || s.engine.Snapshot("b").SerialRecovery {
+		t.Fatal("wrong shared duration")
+	}
+	s.engine.configureRecovery(Policy{Affinity: &AffinityPolicy{RecoveryMinutes: 1}})
+	if s.engine.Snapshot("a").SerialRecovery {
+		t.Fatal("failed to shorten")
+	}
+	s.engine.configureRecovery(Policy{})
+	if !s.engine.Snapshot("b").SerialRecovery {
+		t.Fatal("failed to extend")
+	}
+}
+
+func TestAffinityHotPolicy(t *testing.T) {
+	s := newLayeredService(t, true, nil)
+	meta := map[string]any{"pool_portable": true}
+	req := schedulerPickRequest{Provider: "codex", Options: schedulerOptions{Headers: map[string][]string{"x-session-id": {"one"}}, Metadata: meta}, Candidates: []schedulerAuthCandidate{oauthCandidate("a", 0)}}
+	if s.Pick(req).AuthID != "a" {
+		t.Fatal("initial")
+	}
+	if _, err := s.Apply([]byte(`{"policy":{"version":1,"provider":"codex","pools":[],"bindings":[],"members":[],"affinity":{"mode":"strict","recoveryMinutes":20}}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	req.Candidates = []schedulerAuthCandidate{oauthCandidate("b", 0)}
+	if got := s.Pick(req); got.AuthID != "" {
+		t.Fatalf("strict migrated: %+v", got)
+	}
+	if _, err := s.Apply([]byte(`{"policy":{"version":2,"provider":"codex","affinity":{"mode":"smart","busySeconds":5,"switchDisabled":true,"recoveryMinutes":2}}}`)); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"pool_quota_accounts", "pool_frozen_accounts", "pool_busy_accounts"} {
+		meta[key] = map[string]any{"a": true}
+		meta["pool_wait_ms"] = float64(4999)
+		meta["pool_grace_elapsed"] = true
+		if got := s.Pick(req); got.AuthID != "" {
+			t.Fatalf("%s migrated: %+v", key, got)
+		}
+		delete(meta, key)
+	}
+	meta["pool_wait_ms"] = 5000
+	meta["pool_busy_accounts"] = map[string]any{"a": true}
+	if got := s.Pick(req); got.AuthID != "b" {
+		t.Fatalf("grace: %+v", got)
+	}
+}

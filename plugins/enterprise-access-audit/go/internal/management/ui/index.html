@@ -33,6 +33,14 @@
     .ap-live-table input.num{width:72px}.ap-step{border-radius:10px}.ap-step-head h3{font-size:15px}.ap-step-number{background:var(--brand);color:white}.ap-pool-card.selected{border-color:var(--brand);background:var(--brand-soft)}
     @media(max-width:1040px){.traffic{grid-template-columns:1fr 1fr}.traffic small{grid-column:1/-1}.cards .card small,.cards .card select{display:block;position:static;margin-top:3px}.audit-query,.extra .audit-query{grid-template-columns:repeat(3,minmax(0,1fr))}.panel .filters{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
     @media(max-width:720px){.shell{padding:10px}.cards,.audit-query,.extra .audit-query{grid-template-columns:repeat(2,minmax(0,1fr))}.traffic,.panel .filters{grid-template-columns:1fr!important}.lane:nth-child(2){padding:0;border:0}.eyebrow{display:none}.extra:not([open])+.table-tools{margin:0 0 8px}.panel{padding:12px}.tab{padding:7px 10px}.cards .card{padding:10px}.record-dialog .split{grid-template-columns:1fr}}
+      #affinity .aff-row,#affinity .aff-modes label{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+    #affinity h3{margin:0}#affinity small{display:block;color:var(--muted);font-size:12px}
+    #affinity fieldset{border:0;padding:0;min-width:0;margin:0}
+    #affinity .aff-row{margin:10px 0}#affinity input[type=number]{width:82px}#affinity select{width:auto;max-width:100%}#affinity input[type=radio]{width:16px;height:16px;margin:0}#affinity .aff-modes label{flex-wrap:nowrap}
+    #affinity .aff-modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:10px}
+    #affinity .aff-modes label{cursor:pointer;border:1px solid var(--line);padding:12px;border-radius:10px}
+    #affinity .aff-modes label:has(:checked){background:var(--brand-soft);border-color:var(--brand);color:var(--brand)}
+    #affinity input{accent-color:var(--brand)}#affinity fieldset:disabled label{cursor:default;opacity:.75}
   </style>
 </head>
 <body>
@@ -560,8 +568,14 @@
         const disabled=file.disabled || apCredential(id)?.disabled;
         const cooling=(file.cooldowns || []).filter(c=>!c.retry_at || Date.parse(c.retry_at)>Date.now());
         const frozen=cooling.find(c=>c.reason==='account_protection' || c.scope==='credential' && c.reason==='credential_quota');
-        const until=snapshot.serialUntil || file.dispatch_load?.serial_until;
-        const serial=snapshot.serialRecovery || Date.parse(until)>Date.now();
+        const thaw=Date.parse(file.dispatch_load?.thawed_at);
+        let until=snapshot.serialUntil || file.dispatch_load?.serial_until;
+        if (Number.isFinite(thaw)) {
+          const fallback=state.ap.policy?.affinity?.recoveryMinutes || 10;
+          const durations=apPools().filter(p=>p.enabled && apMembers(p.id).includes(id)).map(p=>p.affinity?.recoveryMinutes || fallback);
+          until=new Date(thaw+(durations.length?Math.max(...durations):fallback)*60000).toISOString();
+        }
+        const serial=Date.parse(until)>Date.now() || (!until && snapshot.serialRecovery);
         const flags=[disabled?'disabled':'enabled'];
         if(snapshot.active) flags.push('running');
         if(snapshot.waiting || file.dispatch_load?.waiting) flags.push('waiting');
@@ -688,6 +702,7 @@
       const toggleGroup = (group, checked) => { if (checked) state.selectedGroups.add(group.id); else state.selectedGroups.delete(group.id); render(); };
       const toggleAllGroups = (checked) => { filteredPolicyGroups().forEach((group) => checked ? state.selectedGroups.add(group.id) : state.selectedGroups.delete(group.id)); render(); };
       const bindEvents = () => {
+        bindAffinity();
         document.querySelectorAll('.audit-query input').forEach(input=>input.onkeydown=event=>{
           if(event.key==='Enter' && !event.isComposing) applyAuditFilters();
         });
@@ -896,12 +911,12 @@
       const apConfigPool = (config) => { const nested = config && config.account_pool && typeof config.account_pool === 'object' && !Array.isArray(config.account_pool) ? Object.assign({}, config.account_pool) : {}; if (nested.enabled === undefined && config && Object.prototype.hasOwnProperty.call(config, 'account_pool.enabled')) nested.enabled = config['account_pool.enabled']; return nested; };
       const apConfigProviders = (config) => { const value = config && config['exclusive-scheduler-providers']; if (Array.isArray(value)) return value.map((item) => String(item || '').trim().toLowerCase()).filter(Boolean); if (typeof value === 'string') return value.split(',').map((item) => item.trim().toLowerCase()).filter(Boolean); return []; };
       const apSchedulerState = () => { const config = state.ap.hostConfig || {}; const configured = apConfigPool(config).enabled === true; const claimed = apConfigProviders(config).includes('codex'); const runtime = state.ap.status && state.ap.status.enabled === true; return { configured, claimed, runtime, effective: configured && claimed && runtime }; };
-      const apBuild = (mutate) => { const policy = state.ap.policy || {}; const next = { version: (policy.version || 0) + 1, provider: 'codex', pools: JSON.parse(JSON.stringify(policy.pools || [])), members: JSON.parse(JSON.stringify(policy.members || [])), bindings: JSON.parse(JSON.stringify(policy.bindings || [])) }; if (mutate) mutate(next); return next; };
+      const apBuild = (mutate) => { const policy = state.ap.policy || {}; const next = { version: (policy.version || 0) + 1, provider: 'codex', ...(policy.affinity ? {affinity:{...policy.affinity}} : {}), pools: JSON.parse(JSON.stringify(policy.pools || [])), members: JSON.parse(JSON.stringify(policy.members || [])), bindings: JSON.parse(JSON.stringify(policy.bindings || [])) }; if (mutate) mutate(next); return next; };
       const apPublish = async (value, message) => {
         state.ap.busy = true; state.ap.apError = ''; render();
         try { await callHost('PUT', AP + '/policy', { policy: value }); showToast(message || '账号池已更新'); await apLoad(); }
         catch (error) { state.ap.apError = error.message || '账号池更新失败'; showToast(state.ap.apError); }
-        state.ap.busy = false; render();
+        state.ap.busy = false; render(); return !state.ap.apError;
       };
       const apSetActivation = async (enabled) => {
         if (state.ap.busy || !state.ap.configLoaded) { showToast('宿主配置接口不可用，请先更新管理中心'); return; }
@@ -1161,6 +1176,78 @@
         }).join('');
       };
       const renderPoolCards = () => { const stats = apOverviewStats(); const status = state.ap.status || {}; const activation = apSchedulerState(); const syncBadge = activation.effective ? '调度已接管 · 策略 v' + escapeHTML(status.version || '-') : status.ready ? '策略已保存，但调度未接管' : '等待策略'; return '<div class="card"><div class="label">账号池</div><div class="value">' + escapeHTML(stats.pools) + '</div></div><div class="card"><div class="label">认证账号</div><div class="value">' + escapeHTML(stats.members) + '</div></div><div class="card"><div class="label">已绑定用户</div><div class="value">' + escapeHTML(stats.bindings) + '</div></div><div class="card"><div class="label">运行中 / 排队中</div><div class="value"><b data-ap-total-live="active">' + escapeHTML(stats.active) + '</b> / <b data-ap-total-live="waiting">' + escapeHTML(stats.waiting) + '</b></div><span class="muted ap-card-note">' + syncBadge + '</span></div>'; };
+      const affinityDefaults = {mode:'smart', busySeconds:3, switchDisabled:true, switchQuota:true, switchFrozen:true, recoveryMinutes:10};
+      const affinityModes = [
+        ['off','关闭粘滞','每次按当前负载选号'],
+        ['smart','智能粘滞','优先原账号，按条件切换'],
+        ['strict','严格粘滞','等待原账号，不可用时可能失败']
+      ];
+      let affinityScope = '';
+      const affinityDrafts = new Map();
+      const affinityState = () => {
+        const pool = apPools().find(p => p.id === affinityScope);
+        if (!pool) affinityScope = '';
+        const global = state.ap.policy?.affinity || affinityDefaults;
+        const saved = pool?.affinity || global;
+        const draft = affinityDrafts.get(affinityScope) || {inherit:!!pool && !pool.affinity, values:{...saved}};
+        return {pool, saved, draft, values:draft.inherit ? global : draft.values};
+      };
+      const affinityPanel = () => {
+        const {pool,saved,draft,values:v} = affinityState();
+        const locked = draft.inherit || state.ap.busy;
+        const dirty = affinityDrafts.has(affinityScope);
+        const check = (key,label) => `<label class="check"><input type="checkbox" name="${key}" ${v[key]?'checked':''}>${label}</label>`;
+        return `<form id="affinity" class="ap-step">
+          <div class="aff-row"><h3>会话调度</h3>
+            <select name="scope" aria-label="策略范围"><option value="">全局默认</option>${apPools().map(p=>`<option value="${escapeHTML(p.id)}" ${p.id===affinityScope?'selected':''}>${escapeHTML(p.name)}</option>`).join('')}</select>
+            ${pool?`<label class="check"><input type="checkbox" name="inherit" ${draft.inherit?'checked':''}>继承全局策略</label>`:''}
+            <span class="badge">已保存 · ${affinityModes.find(m=>m[0]===saved.mode)?.[1]}</span>
+            ${dirty?'<span class="badge warn">尚未保存</span>':''}
+          </div>
+          <fieldset class="aff-modes" ${locked?'disabled':''}>${affinityModes.map(([key,name,hint])=>`
+            <label><input type="radio" name="mode" value="${key}" ${v.mode===key?'checked':''}><span><strong>${name}</strong><small>${hint}</small></span></label>`).join('')}</fieldset>
+          ${v.mode==='smart'?`<fieldset class="aff-row" ${locked?'disabled':''}>
+            <label>满载等待 <input name="busySeconds" type="number" required min="0" max="300" value="${v.busySeconds}"> 秒</label>
+            <strong>自动切换</strong>${check('switchDisabled','账号停用')}${check('switchQuota','额度耗尽')}${check('switchFrozen','账号冻结')}
+          </fieldset><small>等待 0 秒即尝试切换同池空闲绿色账号。关闭排队或排队时间不足时，可能提前返回繁忙。</small>`:''}
+          <div class="aff-row"><label>解冻后串行 <input name="recoveryMinutes" type="number" required min="1" max="1440" value="${v.recoveryMinutes}" ${locked?'disabled':''}> 分钟</label>
+          <small>共享账号取所属启用池的最长保护时间。</small></div>
+          <div class="aff-row"><small style="flex:1 1 270px">仅独立请求可切换。依赖上游状态的续写和 WebSocket 保持绑定。保存后从下一次调度生效。</small>
+          <button type="button" name="resetDraft" ${!dirty||state.ap.busy?'disabled':''}>撤销更改</button>
+          <button class="primary" type="submit" ${!dirty||state.ap.busy||state.ap.apError?'disabled':''}>保存策略</button></div>
+        </form>`;
+      };
+      const bindAffinity = () => {
+        const form = document.getElementById('affinity');
+        if (!form) return;
+        const redraw = () => { form.outerHTML = affinityPanel(); bindAffinity(); };
+        form.elements.resetDraft.onclick = () => { affinityDrafts.delete(affinityScope); redraw(); };
+        form.oninput = ({target:t}) => {
+          if (t.name==='scope') { affinityScope=t.value; redraw(); return; }
+          const {draft} = affinityState();
+          if (t.name==='inherit') draft.inherit=t.checked;
+          else draft.values[t.name]=t.type==='checkbox'?t.checked:t.type==='number'?(t.value===''?'':Number(t.value)):t.value;
+          affinityDrafts.set(affinityScope,draft);
+          if (t.type!=='number') redraw();
+          else {
+            form.querySelector('[type=submit]').disabled=!!state.ap.apError;
+            form.elements.resetDraft.disabled=false;
+            if (!form.querySelector('.badge.warn')) form.querySelector('.badge').insertAdjacentHTML('afterend','<span class="badge warn">尚未保存</span>');
+          }
+        };
+        form.onsubmit = async event => {
+          event.preventDefault();
+          const id=affinityScope, {draft,values:v}=affinityState();
+          if (state.ap.busy || !affinityDrafts.has(id)) return;
+          if (!draft.inherit && (!Number.isInteger(v.busySeconds)||v.busySeconds<0||v.busySeconds>300)) { showToast('满载等待需为 0 至 300 的整数'); return; }
+          const next=apBuild(p=>{
+            const target=id?p.pools.find(item=>item.id===id):p;
+            if (draft.inherit) delete target.affinity;
+            else target.affinity={...v};
+          });
+          if (await apPublish(next,'会话策略已保存')) { affinityDrafts.delete(id); render(); }
+        };
+      };
       const renderAccountPools = () => {
         const pools = apPools();
         const selectedPool = apSelectedPool();
@@ -1171,7 +1258,7 @@
         const draftMemberIds = state.ap.memberIds;
         const activation = apSchedulerState();
         const readyBadge = state.ap.busy ? '<span class="badge warn"><span class="spinner"></span>正在保存</span>' : activation.effective ? '<span class="badge success">调度已接管</span>' : activation.configured || activation.claimed ? '<span class="badge warn">正在同步调度</span>' : '<span class="badge warn">调度未启用</span>';
-        const activationBlock = '<section class="ap-step ap-activation"><div class="ap-step-head"><span class="ap-step-number">0</span><div><h3>账号池调度</h3><p>' + (activation.effective ? '已由账号池独占接管 Codex 调度；同一 session_id 在 2 小时空闲 TTL 内不会切换认证文件。' : '当前账号池策略不会自动接管 Codex 调度；启用后将同步打开账号池和 Codex 独占调度。') + '</p></div></div><label class="check"><input type="checkbox" data-action="ap-toggle-scheduler" ' + (activation.configured ? 'checked' : '') + ' ' + ((!state.ap.configLoaded || state.ap.busy) ? 'disabled' : '') + '>启用账号池调度</label>' + (activation.configured && !activation.claimed ? '<p class="error-text">配置缺少 Codex 独占声明，当前仍可能走全局调度。</p>' : '') + (activation.claimed && !activation.configured ? '<p class="footer-note">已声明 Codex 独占，但账号池开关未打开；请启用账号池调度。</p>' : '') + '</section>';
+        const activationBlock = '<section class="ap-step ap-activation"><div class="ap-step-head"><span class="ap-step-number">0</span><div><h3>账号池调度</h3><p>' + (activation.effective ? '已由账号池独占接管 Codex 调度，按下方会话策略分配账号。' : '当前账号池策略不会自动接管 Codex 调度；启用后将同步打开账号池和 Codex 独占调度。') + '</p></div></div><label class="check"><input type="checkbox" data-action="ap-toggle-scheduler" ' + (activation.configured ? 'checked' : '') + ' ' + ((!state.ap.configLoaded || state.ap.busy) ? 'disabled' : '') + '>启用账号池调度</label>' + (activation.configured && !activation.claimed ? '<p class="error-text">配置缺少 Codex 独占声明，当前仍可能走全局调度。</p>' : '') + (activation.claimed && !activation.configured ? '<p class="footer-note">已声明 Codex 独占，但账号池开关未打开；请启用账号池调度。</p>' : '') + '</section>';
         const poolCards = pools.length ? pools.map((pool) => {
           const stats = apPoolStats(pool.id);
           const isActive = pool.id === state.ap.selectedPoolId;
@@ -1219,7 +1306,7 @@
         return '<section class="panel account-pool-panel">' +
           '<div class="panel-head"><div><h2>账号池配置</h2><p class="ap-subtitle">按部门隔离 Codex 账号：上方总览看全局，选中池后管理池成员与绑定用户；账号并发与在线状态见「账号状态」页签。</p></div><div class="actions">' + readyBadge + '<button class="small" data-action="ap-reload">刷新</button><button class="small" data-action="ap-refresh-states">刷新状态</button></div></div>' +
           (state.ap.apError ? '<p class="error-text">' + escapeHTML(state.ap.apError) + '</p>' : '') +
-          activationBlock +
+          activationBlock + affinityPanel() +
           '<section class="ap-step"><div class="ap-step-head"><span class="ap-step-number">1</span><div><h3>账号池总览</h3><p>卡片显示各池的账号数、绑定用户数、活动与排队请求；点击卡片选择账号池。</p></div></div>' +
           '<div class="ap-pool-cards">' + poolCards + '</div>' +
           '<div class="ap-section"><div class="ap-field-caption">创建新账号池</div>' + createBlock + manageBlock + '</div>' +
@@ -1229,9 +1316,9 @@
       const renderAccountStatus = () => {
         const liveRows = buildLiveRows();
         return '<section class="panel account-pool-panel">' +
-          '<div class="panel-head"><div><h2>账号状态概览</h2><p class="ap-subtitle">' + (apSchedulerState().effective?'Codex 调度已启用 · 绿色账号按已设上限并行，冻结期间暂停，解冻后 10 分钟串行。':'Codex 调度尚未接管，请在账号池中检查开关。') + '</p></div><div class="actions">' + (state.ap.busy ? '<span class="badge warn"><span class="spinner"></span>正在保存</span>' : '') + '<button class="small" data-action="ap-reload">刷新</button><button class="small" data-action="ap-refresh-states">刷新状态</button></div></div>' +
+          '<div class="panel-head"><div><h2>账号状态概览</h2><p class="ap-subtitle">' + (apSchedulerState().effective?'Codex 调度已启用 · 绿色账号按已设上限并行，冻结期间暂停，解冻后按策略串行。':'Codex 调度尚未接管，请在账号池中检查开关。') + '</p></div><div class="actions">' + (state.ap.busy ? '<span class="badge warn"><span class="spinner"></span>正在保存</span>' : '') + '<button class="small" data-action="ap-reload">刷新</button><button class="small" data-action="ap-refresh-states">刷新状态</button></div></div>' +
           (state.ap.apError ? '<p class="error-text">' + escapeHTML(state.ap.apError) + '</p>' : '') +
-          '<section class="ap-step"><div class="ap-step-head"><div><h3>账号并发与排队</h3><p>新会话优先绿色账号。可迁移请求遇到满载先等 3 秒，停用或额度耗尽时直接尝试同池可用账号。依赖上游状态的请求保留原绑定。窗口请求数为 0 时不限频。</p></div></div>' +
+          '<section class="ap-step"><div class="ap-step-head"><div><h3>账号并发与排队</h3><p>新会话优先绿色账号。切换条件和解冻保护时间可在账号池的会话调度中设置。依赖上游状态的请求保留原绑定。窗口请求数为 0 时不限频。</p></div></div>' +
           '<div class="table-wrap"><table class="table ap-live-table"><thead><tr><th>凭据 / 账号</th><th>状态</th><th>最大并发</th><th>窗口内最大请求</th><th>窗口秒</th><th>活动</th><th>排队</th><th>预留</th><th>窗口命中</th><th>容量状态 / 60 秒均值</th></tr></thead><tbody>' + liveRows + '</tbody></table></div>' +
           '<div class="ap-actions"><button class="primary" data-action="ap-save-limits" ' + (state.ap.busy ? 'disabled' : '') + '>保存并发限制</button></div>' +
           '</section></section>';

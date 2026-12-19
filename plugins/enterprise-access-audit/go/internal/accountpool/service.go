@@ -102,6 +102,7 @@ func (s *Service) Reload() error {
 	}
 	s.configureLimits(limits)
 	s.mu.Lock()
+	s.engine.configureRecovery(p)
 	if p.Version > 0 {
 		s.policy = p
 		s.ready = true
@@ -207,6 +208,7 @@ func (s *Service) Apply(raw []byte) (Status, error) {
 		_, errSave := failLocked(errPersist)
 		return Status{}, errSave
 	}
+	s.engine.configureRecovery(next)
 	s.policy = next
 	s.ready = true
 	s.lastErr = ""
@@ -280,7 +282,7 @@ func (s *Service) Pick(request SchedulerPickRequest) SchedulerPickResponse {
 	if serial == nil {
 		s.engine.ObserveCandidateStates(request.Candidates)
 	}
-	capacities := s.engine.dispatchCapacities(request.Candidates, serial)
+	capacities := s.engine.dispatchCapacities(request.Candidates, serial, request.Options.Metadata["pool_thawed_at"])
 	if !s.Enabled() {
 		return SchedulerPickResponse{Decision: "delegate_builtin", DelegateBuiltin: "round-robin", Handled: true}
 	}
@@ -298,6 +300,7 @@ func (s *Service) Pick(request SchedulerPickRequest) SchedulerPickResponse {
 
 	oauthResp, poolRetry := s.pickOAuthLayer(request, oauthCands, capacities)
 	if oauthResp != nil && oauthResp.AuthID != "" {
+		oauthResp.RecoveryMinutes = s.engine.recoveryMinutes(oauthResp.AuthID)
 		oauthResp.ExecutionLimit = capacities[oauthResp.AuthID]
 	}
 	if oauthResp != nil && (poolRetry || request.Options.Metadata["pool_portable"] == false && oauthResp.Decision == "reject" || len(oauthResp.QueueBusy) > 0 && request.Options.Metadata["pool_portable"] == true) {
@@ -369,6 +372,7 @@ func (s *Service) pickOAuthLayer(request SchedulerPickRequest, candidates []sche
 	// Keep publication ordered with the affinity update: an older snapshot
 	// must not overwrite a binding selected under a newer pool assignment.
 	enabled, p, ready := s.enabled, s.policy, s.ready
+	scoped.affinity = p.affinity()
 	// A concurrent disable after Pick's initial check is treated as a
 	// pass-through for this in-flight selection; subsequent picks delegate
 	// directly to the host builtin.
@@ -388,8 +392,12 @@ func (s *Service) pickOAuthLayer(request SchedulerPickRequest, candidates []sche
 
 	// Empty policy: nothing to enforce. Pass codex through to the global
 	// selector so the service stays usable before any pool is configured.
-	if !ready {
-		return globalPick(oauthNamespace(true, false, "", caller)), false
+	globalOAuth := func(ready bool) (*SchedulerPickResponse, bool) {
+		resp := globalPick(oauthNamespace(true, ready, "", caller))
+		return resp, resp != nil && resp.Decision == "reject" && request.Options.Metadata["pool_portable"] == true
+	}
+	if !ready || len(p.Pools) == 0 {
+		return globalOAuth(false)
 	}
 
 	callerHash := callerHashOf(request)
@@ -399,7 +407,7 @@ func (s *Service) pickOAuthLayer(request SchedulerPickRequest, candidates []sche
 	}
 	binding, bound := CallerBinding(p, callerHash)
 	if !bound {
-		return globalPick(oauthNamespace(true, true, "", caller)), false
+		return globalOAuth(true)
 	}
 	poolRetry := metadataString(request.Options.Metadata, "pool_retry_source_auth") != ""
 	poolID := binding.PoolID
@@ -407,6 +415,9 @@ func (s *Service) pickOAuthLayer(request SchedulerPickRequest, candidates []sche
 	if !ok || !pool.Enabled {
 		resp := reject("account_pool_disabled", http.StatusServiceUnavailable, true, "assigned pool is disabled or missing")
 		return &resp, poolRetry
+	}
+	if pool.Affinity != nil {
+		scoped.affinity = *pool.Affinity
 	}
 	primary := make(map[string]struct{})
 	allowed := make(map[string]struct{})
@@ -478,7 +489,11 @@ func (s *Service) pickOAuthLayer(request SchedulerPickRequest, candidates []sche
 		resp.CooldownScope = scope
 		return &resp, poolRetry
 	}
-	resp := reject("account_pool_unavailable", http.StatusServiceUnavailable, true, "bound account is not an eligible candidate for this request; deferring to the api-key provider if configured")
+	resp := reject("account_pool_unavailable", http.StatusServiceUnavailable, true, "bound account is not an eligible candidate for this request")
+	if request.Options.Metadata["pool_portable"] == true {
+		resp.CooldownScope = scope
+		return &resp, true
+	}
 	resp.CooldownScope = scope
 	if len(scope) > 0 && request.Options.Metadata["pool_account_switch_allowed"] == true {
 		resp.CooldownScope = nil
@@ -611,7 +626,7 @@ func (s *Service) admissionNamespace(authID string, metadata map[string]any) str
 	if !bound {
 		poolID = ""
 	}
-	return oauthNamespace(enabled, ready, poolID, caller)
+	return oauthNamespace(enabled, ready && len(p.Pools) > 0, poolID, caller)
 }
 
 // decideLayeredPick merges both layers by provider priority: the higher

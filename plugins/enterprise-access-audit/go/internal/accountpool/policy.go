@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -16,18 +17,46 @@ const ProviderCodex = "codex"
 // ProviderBasisPoints is the BPS executor provider backed by the same Codex account pool.
 const ProviderBasisPoints = "oai-basispoints"
 
+// AffinityPolicy applies only to host-verified portable turns.
+type AffinityPolicy struct {
+	Mode            string `json:"mode"`
+	BusySeconds     int    `json:"busySeconds"`
+	SwitchDisabled  bool   `json:"switchDisabled"`
+	SwitchQuota     bool   `json:"switchQuota"`
+	SwitchFrozen    bool   `json:"switchFrozen"`
+	RecoveryMinutes int    `json:"recoveryMinutes"`
+}
+
+func (v *AffinityPolicy) valid() bool {
+	return v == nil || ((v.Mode == "smart" || v.Mode == "strict" || v.Mode == "off") && v.BusySeconds >= 0 && v.BusySeconds <= 300 && v.RecoveryMinutes >= 1 && v.RecoveryMinutes <= 1440)
+}
+func (v *AffinityPolicy) clone() *AffinityPolicy {
+	if v == nil {
+		return nil
+	}
+	c := *v
+	return &c
+}
+func (p Policy) affinity() AffinityPolicy {
+	if p.Affinity != nil {
+		return *p.Affinity
+	}
+	return AffinityPolicy{Mode: "smart", BusySeconds: 3, SwitchDisabled: true, SwitchQuota: true, SwitchFrozen: true, RecoveryMinutes: 10}
+}
+
 // Pool is one department account pool.
 type Pool struct {
-	QueueOff     bool   `json:"queueOff,omitempty"`
-	QueueSeconds int    `json:"queueSeconds,omitempty"`
-	QueueMax     int    `json:"queueMax,omitempty"`
-	QueueKeyMax  int    `json:"queueKeyMax,omitempty"`
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	Provider     string `json:"provider"`
-	Enabled      bool   `json:"enabled"`
-	CreatedAtMS  int64  `json:"createdAtMs"`
-	UpdatedAtMS  int64  `json:"updatedAtMs"`
+	QueueOff     bool            `json:"queueOff,omitempty"`
+	QueueSeconds int             `json:"queueSeconds,omitempty"`
+	QueueMax     int             `json:"queueMax,omitempty"`
+	QueueKeyMax  int             `json:"queueKeyMax,omitempty"`
+	ID           string          `json:"id"`
+	Name         string          `json:"name"`
+	Provider     string          `json:"provider"`
+	Enabled      bool            `json:"enabled"`
+	CreatedAtMS  int64           `json:"createdAtMs"`
+	UpdatedAtMS  int64           `json:"updatedAtMs"`
+	Affinity     *AffinityPolicy `json:"affinity,omitempty"`
 }
 
 // Member binds one auth credential to a pool with a selection priority.
@@ -48,12 +77,13 @@ type Binding struct {
 
 // Policy is the versioned full snapshot applied by the account pool service.
 type Policy struct {
-	Version  int64     `json:"version"`
-	Hash     string    `json:"hash"`
-	Provider string    `json:"provider"`
-	Pools    []Pool    `json:"pools"`
-	Members  []Member  `json:"members"`
-	Bindings []Binding `json:"bindings"`
+	Version  int64           `json:"version"`
+	Hash     string          `json:"hash"`
+	Provider string          `json:"provider"`
+	Pools    []Pool          `json:"pools"`
+	Members  []Member        `json:"members"`
+	Bindings []Binding       `json:"bindings"`
+	Affinity *AffinityPolicy `json:"affinity,omitempty"`
 }
 
 // Status summarizes the applied policy state for management diagnostics.
@@ -81,10 +111,16 @@ func Normalize(p Policy) (Policy, error) {
 		return Policy{}, errors.New("account pool policy provider must be codex")
 	}
 	p.Provider = ProviderCodex
+	if !p.Affinity.valid() {
+		return Policy{}, errors.New("invalid global affinity policy")
+	}
 
 	poolIDs := make(map[string]struct{}, len(p.Pools))
 	for i := range p.Pools {
 		q := p.Pools[i]
+		if !q.Affinity.valid() {
+			return Policy{}, errors.New("invalid pool affinity policy")
+		}
 		if q.QueueSeconds < 0 || q.QueueSeconds > 300 || q.QueueMax < 0 || q.QueueMax > 200 || q.QueueKeyMax < 0 || q.QueueKeyMax > 200 {
 			return Policy{}, errors.New("invalid pool queue limits")
 		}
@@ -177,9 +213,13 @@ func ValidateHash(p Policy) error {
 
 // Clone returns a deep copy suitable for storage or dismissal.
 func Clone(p Policy) Policy {
-	p.Pools = append([]Pool(nil), p.Pools...)
-	p.Members = append([]Member(nil), p.Members...)
-	p.Bindings = append([]Binding(nil), p.Bindings...)
+	p.Affinity = p.Affinity.clone()
+	p.Pools = slices.Clone(p.Pools)
+	for i := range p.Pools {
+		p.Pools[i].Affinity = p.Pools[i].Affinity.clone()
+	}
+	p.Members = slices.Clone(p.Members)
+	p.Bindings = slices.Clone(p.Bindings)
 	return p
 }
 

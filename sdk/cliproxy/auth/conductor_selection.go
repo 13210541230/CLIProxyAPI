@@ -1094,12 +1094,16 @@ func (m *Manager) pickViaPluginScheduler(ctx context.Context, scheduler PluginSc
 		busy := map[string]any{}
 		counts := map[string]any{}
 		recoveries := map[string]any{}
+		thawed := map[string]any{}
 		m.dispatch.mu.Lock()
 		for _, c := range req.Candidates {
 			if l := m.dispatch.loads[c.ID]; l != nil {
 				if n := len(l.running); n > 0 {
 					busy[c.ID] = true
 					counts[c.ID] = n
+				}
+				if l.thawedAt.After(time.Now().Add(-24 * time.Hour)) {
+					thawed[c.ID] = l.thawedAt.UTC().Format(time.RFC3339Nano)
 				}
 				if l.serialUntil.After(time.Now()) {
 					recoveries[c.ID] = l.serialUntil.UTC().Format(time.RFC3339Nano)
@@ -1113,6 +1117,7 @@ func (m *Manager) pickViaPluginScheduler(ctx context.Context, scheduler PluginSc
 		req.Options.Metadata["pool_busy_accounts"] = busy
 		req.Options.Metadata["pool_active_counts"] = counts
 		req.Options.Metadata["pool_serial_until"] = recoveries
+		req.Options.Metadata["pool_thawed_at"] = thawed
 	}
 	resp, handled, errPick := scheduler.PickAuth(ctx, req)
 	if errPick != nil && len(resp.QueueBusy) > 0 && ctx.Value(leaseKey{}) != nil && m.CodexAccountProtectionEnabled(providers) {
@@ -1149,6 +1154,13 @@ func (m *Manager) pickViaPluginScheduler(ctx context.Context, scheduler PluginSc
 		if selected := pickSchedulerAuthByID(candidates, resp.AuthID); selected != nil {
 			if lease, _ := ctx.Value(leaseKey{}).(*executionLease); lease != nil && resp.ExecutionLimit > 0 {
 				lease.limit = resp.ExecutionLimit
+				if resp.RecoveryMinutes >= 1 && resp.RecoveryMinutes <= 1440 {
+					m.dispatch.mu.Lock()
+					if l := m.dispatch.loads[selected.ID]; l != nil && !l.thawedAt.IsZero() {
+						l.serialUntil = l.thawedAt.Add(time.Duration(resp.RecoveryMinutes) * time.Minute)
+					}
+					m.dispatch.mu.Unlock()
+				}
 			}
 			transientScope(ctx).rememberPoolAccounts(resp.CooldownScope)
 			keepSelectionID = true
@@ -1187,18 +1199,24 @@ func (m *Manager) pickViaPluginScheduler(ctx context.Context, scheduler PluginSc
 // mismatched models and unrelated admission failures have no reliable deadline.
 func (m *Manager) markFrozenPoolCandidates(ctx context.Context, opts cliproxyexecutor.Options, candidates []*Auth, model string, now time.Time) {
 	const key = "pool_frozen_accounts"
+	delete(opts.Metadata, "pool_quota_accounts")
 	delete(opts.Metadata, key)
 	if opts.Metadata["pool_account_switch_allowed"] != true {
 		return
 	}
 	frozen := map[string]any{}
+	quota := map[string]any{}
 	for _, a := range candidates {
 		blocked, _, until := isAuthBlockedForModelForRequest(ctx, a, m.selectionModelForAuth(a, model), now, opts.Headers)
 		if blocked && until.After(now) {
 			frozen[a.ID] = true
+			if hasLiveQuotaCooldown(a, m.selectionModelForAuth(a, model), now) {
+				quota[a.ID] = true
+			}
 		}
 	}
 	opts.Metadata[key] = frozen
+	opts.Metadata["pool_quota_accounts"] = quota
 }
 
 func (m *Manager) poolCooldownDeadline(ctx context.Context, scope []string, model string, opts cliproxyexecutor.Options) time.Time {
