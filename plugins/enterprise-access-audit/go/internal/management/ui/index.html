@@ -41,6 +41,24 @@
     #affinity .aff-modes label{cursor:pointer;border:1px solid var(--line);padding:12px;border-radius:10px}
     #affinity .aff-modes label:has(:checked){background:var(--brand-soft);border-color:var(--brand);color:var(--brand)}
     #affinity input{accent-color:var(--brand)}#affinity fieldset:disabled label{cursor:default;opacity:.75}
+    .member-tools,.member-bar,[data-member-filters],.member-tags{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+    .member-tools{justify-content:space-between;margin-top:16px}
+    .member-tools input{width:290px;max-width:100%}
+    [data-member-filters] button,.member-link{padding:6px 10px;font-size:13px}
+    [data-member-filters] button[aria-pressed=true],.member-link{background:var(--brand-soft);color:var(--brand);border-color:#aac7ff}
+    .member-link{margin-top:6px}
+    .member-bar{margin:12px 0;color:var(--muted);font-size:13px}
+    .member-bar>span{margin-right:auto;overflow-wrap:anywhere}
+    .member-list{max-height:390px;overflow:auto;border:1px solid var(--line);border-radius:10px}
+    .member-row{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto;align-items:center;gap:12px;padding:12px 14px;cursor:pointer}
+    .member-row + .member-row{border-top:1px solid var(--line)}
+    .member-row:hover,.member-row:focus-within,.member-row:has(:checked){background:var(--brand-soft)}
+    .member-row input{width:16px;height:16px;accent-color:var(--brand)}
+    .member-tags span{font-size:12px;border-radius:6px;padding:3px 8px;background:#e7edf6;overflow-wrap:anywhere}
+    .member-tags .member-free{color:#92400e;background:#fff1cd}
+    .member-flag{font-size:13px;color:var(--brand);min-width:75px;text-align:right}
+    .member-save{margin-bottom:0;font-weight:600;color:var(--text)}
+    @media(max-width:760px){.member-row{grid-template-columns:auto minmax(0,1fr) auto}.member-tags{grid-column:2/-1}.member-flag{grid-column:3;grid-row:1}.member-tools input{width:100%}}
   </style>
 </head>
 <body>
@@ -843,8 +861,6 @@
           if (action === 'clear-editor-models') { if (state.policyEditor) { state.policyEditor.deniedModels = []; state.policyEditor.modelsChanged = true; render(); } return; }
           if (action === 'ap-select-all-users') { state.ap.selectedDeptHashes = apDeptKeys().map((item) => apHash(item.apiKeyHash)); render(); return; }
           if (action === 'ap-clear-users') { state.ap.selectedDeptHashes = []; render(); return; }
-          if (action === 'ap-select-all-members') { state.ap.memberIds = apCodexAuthFiles().map((file) => apAuthId(file)); render(); return; }
-          if (action === 'ap-clear-members') { state.ap.memberIds = []; render(); return; }
           if (action === 'save-settings') return saveSettings();
         }));
         // ---- account-pool bindings ----
@@ -852,7 +868,7 @@
         document.querySelectorAll('[data-ap-new-name]').forEach((node) => node.addEventListener('input', () => { state.ap.newPoolName = node.value; }));
         document.querySelectorAll('[data-ap-rename]').forEach((node) => node.addEventListener('input', () => { state.ap.renameText = node.value; }));
         document.querySelectorAll('[data-ap-select]').forEach((node) => node.addEventListener('click', () => { state.ap.selectedPoolId = node.dataset.apSelect; state.ap.selectedDeptHashes = []; state.ap.userQuery = ''; render(); }));
-        document.querySelectorAll('[data-ap-member]').forEach((node) => node.addEventListener('change', () => { const id = node.value; const idx = state.ap.memberIds.indexOf(id); if (node.checked && idx < 0) state.ap.memberIds.push(id); else if (!node.checked && idx >= 0) state.ap.memberIds.splice(idx, 1); }));
+        bindMemberEditor();
         document.querySelectorAll('[data-ap-user]').forEach((node) => node.addEventListener('change', () => { const value = node.value; const idx = state.ap.selectedDeptHashes.indexOf(value); if (node.checked && idx < 0) state.ap.selectedDeptHashes.push(value); else if (!node.checked && idx >= 0) state.ap.selectedDeptHashes.splice(idx, 1); apSyncUserSelectionUI(); }));
         document.querySelectorAll('[data-ap-dept]').forEach((node) => node.addEventListener('change', () => { state.ap.selectedDeptId = node.value; state.ap.selectedDeptHashes = []; state.ap.userQuery = ''; render(); }));
         document.querySelectorAll('[data-ap-user-query]').forEach((node) => node.addEventListener('input', () => { state.ap.userQuery = node.value; apApplyUserQuery(); }));
@@ -866,7 +882,6 @@
         document.querySelectorAll('[data-action="ap-rename"]').forEach((node) => node.addEventListener('click', () => apRenamePool()));
         document.querySelectorAll('[data-action="ap-toggle"]').forEach((node) => node.addEventListener('click', () => apTogglePool(!(apSelectedPool() && apSelectedPool().enabled))));
         document.querySelectorAll('[data-action="ap-remove"]').forEach((node) => node.addEventListener('click', () => { if (window.confirm('确定删除该账号池？此操作会清除其成员与绑定。')) apRemovePool(); }));
-        document.querySelectorAll('[data-action="ap-save-members"]').forEach((node) => node.addEventListener('click', () => apSaveMembers()));
         document.querySelectorAll('[data-action="ap-bind"]').forEach((node) => node.addEventListener('click', () => apBindSelected()));
         document.querySelectorAll('[data-action="ap-clear-dept"]').forEach((node) => node.addEventListener('click', () => apClearDeptBindings()));
         document.querySelectorAll('[data-action="ap-save-limits"]').forEach((node) => node.addEventListener('click', () => apSaveLimits()));
@@ -893,7 +908,7 @@
 // Account pool management
       const AP = '/v0/management/enterprise-access-audit/account-pool';
       const AP_CONFIG = '/v0/management/plugins/enterprise-access-audit/config';
-      Object.assign(state, { ap: { policy: null, status: null, hostConfig: null, configLoaded: false, authFiles: [], selectedPoolId: '', memberDraftPoolId: '', newPoolId: '', newPoolName: '', memberIds: [], selectedDeptId: '', selectedDeptHashes: [], userQuery: '', exemptionQuery: '', renameText: '', limits: [], states: {}, busy: false, apError: '' } });
+      Object.assign(state, { ap: { policy: null, status: null, hostConfig: null, configLoaded: false, authFiles: [], selectedPoolId: '', newPoolId: '', newPoolName: '', selectedDeptId: '', selectedDeptHashes: [], userQuery: '', exemptionQuery: '', renameText: '', limits: [], states: {}, busy: false, apError: '' } });
       // Account-pool binding identity: canonical first-8 form so bindings stored
       // as either the full 64-char digest or the runtime short hash resolve the
       // same enterprise-key metadata (mirrors BindingPool on the Go side).
@@ -952,9 +967,13 @@
           state.ap.policy = (snapshot && snapshot.policy) || null;
           state.ap.status = (snapshot && snapshot.status) || null;
           state.ap.authFiles = Array.isArray(filesPayload && filesPayload.files) ? filesPayload.files : [];
-          state.ap.memberDraftPoolId = '';
           const pools = apPools();
-          if (!state.ap.selectedPoolId && pools.length) state.ap.selectedPoolId = pools[0].id;
+          for (const id of memberDrafts.keys()) if (!pools.some(pool => pool.id === id)) memberDrafts.delete(id);
+          for (const [poolId, edits] of memberDrafts) {
+            const saved = new Set(apMembers(poolId));
+            for (const [id, value] of edits) if (saved.has(id) === value) edits.delete(id);
+          }
+          if (!apSelectedPool()) state.ap.selectedPoolId = pools[0]?.id || '';
           const limitsPayload = await callHost('GET', AP + '/concurrency-limits');
           const rawLimitItems = limitsPayload && limitsPayload.items;
           state.ap.limits = Array.isArray(rawLimitItems)
@@ -964,7 +983,6 @@
         state.ap.busy = false; render();
         await apLoadStates(true);
       };
-      const apSaveMembers = async () => { const pool = apSelectedPool(); if (!pool || state.ap.busy) return; const next = apBuild((p) => { p.members = p.members.filter((member) => member.poolId !== pool.id); p.members.push(...state.ap.memberIds.map((authId, index) => ({ poolId: pool.id, authId, priority: index, enabled: true }))); }); await apPublish(next, '账号池成员已保存'); };
       const apCreatePool = async () => { const id = state.ap.newPoolId.trim(); const name = state.ap.newPoolName.trim(); if (state.ap.busy) return; if (!id || !name) { showToast('需要填写账号池 ID 和名称'); return; } if (state.ap.policy && state.ap.policy.pools && state.ap.policy.pools.some((pool) => pool.id === id)) { showToast('账号池已存在'); return; } const next = apBuild((p) => { p.pools.push({ id, name, provider: 'codex', enabled: true }); }); state.ap.newPoolId = ''; state.ap.newPoolName = ''; state.ap.selectedPoolId = id; await apPublish(next, '账号池已创建'); };
       const queueControls = (pool) => '<div class="actions"><label><input type="checkbox" id="fifo-on" ' + (pool.queueOff ? '' : 'checked') + '> 公平排队</label>' +
         [['queueSeconds','最长等待（秒）',30,300],['queueMax','池等待上限',20,200],['queueKeyMax','单 Key 等待上限',3,200]].map(([key,label,def,max]) =>
@@ -1175,7 +1193,7 @@
             '</tr>';
         }).join('');
       };
-      const renderPoolCards = () => { const stats = apOverviewStats(); const status = state.ap.status || {}; const activation = apSchedulerState(); const syncBadge = activation.effective ? '调度已接管 · 策略 v' + escapeHTML(status.version || '-') : status.ready ? '策略已保存，但调度未接管' : '等待策略'; return '<div class="card"><div class="label">账号池</div><div class="value">' + escapeHTML(stats.pools) + '</div></div><div class="card"><div class="label">认证账号</div><div class="value">' + escapeHTML(stats.members) + '</div></div><div class="card"><div class="label">已绑定用户</div><div class="value">' + escapeHTML(stats.bindings) + '</div></div><div class="card"><div class="label">运行中 / 排队中</div><div class="value"><b data-ap-total-live="active">' + escapeHTML(stats.active) + '</b> / <b data-ap-total-live="waiting">' + escapeHTML(stats.waiting) + '</b></div><span class="muted ap-card-note">' + syncBadge + '</span></div>'; };
+      const renderPoolCards = () => { const stats = apOverviewStats(); const status = state.ap.status || {}; const activation = apSchedulerState(); const syncBadge = activation.effective ? '调度已接管 · 策略 v' + escapeHTML(status.version || '-') : status.ready ? '策略已保存，但调度未接管' : '等待策略'; return '<div class="card"><div class="label">账号池</div><div class="value">' + escapeHTML(stats.pools) + '</div></div>' + memberSummaryCard() + '<div class="card"><div class="label">已绑定用户</div><div class="value">' + escapeHTML(stats.bindings) + '</div></div><div class="card"><div class="label">运行中 / 排队中</div><div class="value"><b data-ap-total-live="active">' + escapeHTML(stats.active) + '</b> / <b data-ap-total-live="waiting">' + escapeHTML(stats.waiting) + '</b></div><span class="muted ap-card-note">' + syncBadge + '</span></div>'; };
       const affinityDefaults = {mode:'smart', busySeconds:3, switchDisabled:true, switchQuota:true, switchFrozen:true, recoveryMinutes:10};
       const affinityModes = [
         ['off','关闭粘滞','每次按当前负载选号'],
@@ -1248,14 +1266,157 @@
           if (await apPublish(next,'会话策略已保存')) { affinityDrafts.delete(id); render(); }
         };
       };
+      // Track only explicit edits. A policy reload may add unrelated members.
+      const memberDrafts = new Map();
+      const memberView = { filter: 'all', query: '' };
+      const memberCatalog = () => {
+        const pools = new Map(apPools().map(pool => [pool.id, pool]));
+        const memberships = new Map();
+        for (const member of state.ap.policy?.members || []) {
+          if (!member.enabled || !pools.has(member.poolId)) continue;
+          if (!memberships.has(member.authId)) memberships.set(member.authId, []);
+          memberships.get(member.authId).push(pools.get(member.poolId));
+        }
+        return apCodexAuthFiles().map(file => {
+          const info = apAuthLabel(file);
+          const assigned = memberships.get(info.id) || [];
+          const current = assigned.some(pool => pool.id === state.ap.selectedPoolId);
+          const names = assigned.map(pool => pool.name + (pool.enabled ? '' : '（池已停用）'));
+          const search = [info.title, info.fileName, info.meta, ...names].join(' ').toLowerCase();
+          return { ...info, current, names, search };
+        });
+      };
+      const memberFilters = {
+        all: ['全部', () => true],
+        free: ['未关联任何池', row => !row.names.length],
+        other: ['仅在其他池', row => row.names.length && !row.current],
+        current: ['当前池成员', row => row.current],
+        disabled: ['已停用', row => row.disabled],
+        edits: ['待保存', (row, edits) => edits.has(row.id)]
+      };
+      const memberSummaryCard = () => {
+        const files = memberCatalog();
+        const free = files.filter(memberFilters.free[1]).length;
+        return '<div class="card"><div class="label">Codex 账号 · 已关联 ' + (files.length-free) + '</div><div class="value">' + files.length +
+          '</div><button type="button" class="member-link" data-free-members>未关联任何池 ' + free + ' →</button></div>';
+      };
+      const renderMemberEditor = pool => `
+        <section class="ap-step" id="member-editor">
+          <div class="ap-step-head"><span class="ap-step-number">2</span><div><h3>池内成员 · ${escapeHTML(pool.name)}</h3>
+          <p>按已保存的归属筛选。加入当前池会保留其他池的关联。停用账号可单独勾选。</p></div></div>
+          <div class="member-tools"><div data-member-filters role="group" aria-label="按账号归属筛选"></div>
+          <input type="search" data-member-search aria-label="搜索账号" placeholder="搜索邮箱、认证索引、文件名或池名" value="${escapeHTML(memberView.query)}"></div>
+          <div class="member-bar"><span data-member-result aria-live="polite"></span>
+          <button class="small" data-member-bulk>全选可见的启用账号</button></div>
+          <div class="member-list"></div>
+          <div class="member-bar member-save"><span data-member-diff aria-live="polite"></span>
+          <button class="small" data-member-reset>撤销更改</button>
+          <button class="primary" data-action="ap-save-members">保存成员到此池</button></div>
+        </section>`;
+      const bindMemberEditor = () => {
+        const root = $('#member-editor');
+        const pool = apSelectedPool();
+        const search = $('[data-member-search]');
+        const shortcut = $('[data-free-members]');
+        if (shortcut) shortcut.onclick = () => {
+          memberView.filter = 'free';
+          memberView.query = '';
+          if (!root) { showToast('请先创建或选择目标账号池'); return; }
+          search.value = '';
+          update();
+          root.scrollIntoView({block:'start'});
+          search.focus({preventScroll:true});
+        };
+        if (!root || !pool) return;
+        const rows = memberCatalog();
+        const saved = new Set(apMembers(pool.id));
+        const hidden = saved.size - rows.filter(row => row.current).length;
+        const edits = memberDrafts.get(pool.id) || new Map();
+        memberDrafts.set(pool.id, edits);
+        const list = root.querySelector('.member-list');
+        const filters = $('[data-member-filters]');
+        const bulk = $('[data-member-bulk]');
+        const reset = $('[data-member-reset]');
+        const save = $('[data-action="ap-save-members"]');
+        const selected = row => edits.get(row.id) ?? row.current;
+        const set = (row, value) => value === row.current ? edits.delete(row.id) : edits.set(row.id, value);
+        let visible = [];
+        const update = (keepScroll = false) => {
+          document.querySelectorAll('[data-member-pending]').forEach(node => {
+            const count = memberDrafts.get(node.dataset.memberPending)?.size || 0;
+            node.hidden = !count;
+            node.textContent = count ? '待保存 ' + count : '';
+          });
+          const offset = keepScroll ? list.scrollTop : 0;
+          const query = memberView.query.trim().toLowerCase();
+          const add = [...edits.values()].filter(Boolean).length;
+          const remove = edits.size - add;
+          const missing = [...edits.keys()].some(id => !rows.some(row => row.id === id));
+          visible = rows.filter(row => memberFilters[memberView.filter][1](row, edits) && row.search.includes(query));
+          filters.innerHTML = Object.entries(memberFilters).map(([key,[title,match]]) =>
+            `<button type="button" data-filter="${key}" aria-pressed="${key===memberView.filter}">${title} <b>${rows.filter(row => match(row, edits)).length}</b></button>`).join('');
+          $('[data-member-result]').textContent = '显示 ' + visible.length + ' / ' + rows.length + ' 个账号' + (hidden ? ' · 另有 ' + hidden + ' 个凭据未显示，保存时保留' : '');
+          bulk.disabled = state.ap.busy || !visible.some(row => !row.disabled && !selected(row));
+          list.innerHTML = visible.map(row => {
+            const tags = row.names.length ? row.names.map(name => '<span>' + escapeHTML(name) + '</span>').join('') : '<span class="member-free">未关联</span>';
+            const change = edits.has(row.id) ? (selected(row) ? '待加入' : '待移除') : row.current ? '当前池成员' : '';
+            return `<label class="member-row"><input type="checkbox" data-ap-member value="${escapeHTML(row.id)}" ${selected(row)?'checked':''} ${state.ap.busy?'disabled':''}>
+              <span class="ap-auth-info" title="${escapeHTML(row.fileName)}"><strong>${escapeHTML(row.title)}</strong><small>${escapeHTML(row.meta)}</small></span>
+              <span class="member-tags">${tags}</span><span class="member-flag">${row.disabled?'已停用 ':''}${change}</span></label>`;
+          }).join('') || '<div class="ap-empty">' + (query ? '没有匹配的账号' : memberView.filter==='free' ? '所有账号都已关联账号池' : '此分类暂无账号') + ' <button class="small" data-member-all>查看全部</button></div>';
+          list.scrollTop = offset;
+          $('[data-member-diff]').textContent = missing ? '待修改的凭据已不可见，请撤销更改后重新选择' :
+            pool.name + ' · 保存后 ' + (saved.size + add - remove) + ' 个成员 · 新增 ' + add + ' · 移除 ' + remove;
+          reset.disabled = !edits.size || state.ap.busy;
+          save.disabled = reset.disabled || missing;
+        };
+        filters.onclick = event => {
+          const button = event.target.closest('[data-filter]');
+          if (!button) return;
+          memberView.filter = button.dataset.filter;
+          update();
+          filters.querySelector('[aria-pressed="true"]').focus({preventScroll:true});
+        };
+        search.oninput = () => { memberView.query = search.value; update(); };
+        list.onclick = event => {
+          if (!event.target.closest('[data-member-all]')) return;
+          memberView.filter = 'all';
+          memberView.query = search.value = '';
+          update();
+        };
+        list.onchange = event => {
+          const index = visible.findIndex(row => row.id === event.target.value);
+          if (index < 0) return;
+          set(visible[index], event.target.checked);
+          update(true);
+          list.querySelectorAll('input')[index]?.focus({preventScroll:true});
+        };
+        bulk.onclick = () => { visible.filter(row => !row.disabled).forEach(row => set(row,true)); update(true); };
+        reset.onclick = () => { edits.clear(); update(true); };
+        save.onclick = async () => {
+          if (state.ap.busy || !edits.size) return;
+          const remove = [...edits].filter(([,value]) => !value).map(([id]) => id);
+          if (remove.length && !window.confirm('确定从「' + pool.name + '」移除 ' + remove.length + ' 个账号并保存当前更改？')) return;
+          const next = apBuild(policy => applyMemberEdits(policy, pool.id, edits));
+          await apPublish(next, '已保存「' + pool.name + '」的成员');
+        };
+        update();
+      };
+      const applyMemberEdits = (policy, poolId, edits) => {
+        policy.members = policy.members.filter(m => m.poolId !== poolId || edits.get(m.authId) !== false);
+        const current = policy.members.filter(m => m.poolId === poolId);
+        let priority = current.reduce((n,m) => Math.max(n,m.priority || 0), -1);
+        for (const [authId, add] of edits) {
+          if (!add) continue;
+          const existing = current.find(m => m.authId === authId);
+          if (existing) existing.enabled = true;
+          else policy.members.push({poolId, authId, priority: ++priority, enabled: true});
+        }
+      };
       const renderAccountPools = () => {
         const pools = apPools();
         const selectedPool = apSelectedPool();
         const status = state.ap.status || {};
-        const memberIds = selectedPool ? apMembers(selectedPool.id) : [];
-        state.ap.memberIds = memberIds.slice();
-        state.ap.memberDraftPoolId = selectedPool ? selectedPool.id : '';
-        const draftMemberIds = state.ap.memberIds;
         const activation = apSchedulerState();
         const readyBadge = state.ap.busy ? '<span class="badge warn"><span class="spinner"></span>正在保存</span>' : activation.effective ? '<span class="badge success">调度已接管</span>' : activation.configured || activation.claimed ? '<span class="badge warn">正在同步调度</span>' : '<span class="badge warn">调度未启用</span>';
         const activationBlock = '<section class="ap-step ap-activation"><div class="ap-step-head"><span class="ap-step-number">0</span><div><h3>账号池调度</h3><p>' + (activation.effective ? '已由账号池独占接管 Codex 调度，按下方会话策略分配账号。' : '当前账号池策略不会自动接管 Codex 调度；启用后将同步打开账号池和 Codex 独占调度。') + '</p></div></div><label class="check"><input type="checkbox" data-action="ap-toggle-scheduler" ' + (activation.configured ? 'checked' : '') + ' ' + ((!state.ap.configLoaded || state.ap.busy) ? 'disabled' : '') + '>启用账号池调度</label>' + (activation.configured && !activation.claimed ? '<p class="error-text">配置缺少 Codex 独占声明，当前仍可能走全局调度。</p>' : '') + (activation.claimed && !activation.configured ? '<p class="footer-note">已声明 Codex 独占，但账号池开关未打开；请启用账号池调度。</p>' : '') + '</section>';
@@ -1265,15 +1426,10 @@
           return '<button type="button" class="ap-pool-card' + (isActive ? ' active' : '') + '" data-ap-select="' + escapeHTML(pool.id) + '">' +
             '<span class="ap-pool-card-top"><strong>' + escapeHTML(pool.name) + '</strong><span class="badge ' + (pool.enabled ? 'success' : 'warn') + '">' + (pool.enabled ? '启用' : '停用') + '</span></span>' +
             '<small class="mono">' + escapeHTML(pool.id) + '</small>' +
+            '<small data-member-pending="' + escapeHTML(pool.id) + '" style="color:var(--warn)"></small>' +
             '<span class="ap-pool-card-stats"><span>账号 ' + stats.members + '</span><span>绑定 ' + stats.bindings + '</span><span>活动 <b data-ap-card-live="' + escapeHTML(pool.id) + ':active">' + stats.active + '</b></span><span data-ap-card-waiting="' + escapeHTML(pool.id) + '" class="' + (stats.waiting > 0 ? 'ap-queue-hot' : '') + '">排队 <b data-ap-card-live="' + escapeHTML(pool.id) + ':waiting">' + stats.waiting + '</b></span></span>' +
             '</button>';
         }).join('') : '<div class="ap-empty"><strong>还没有账号池</strong><span>填写唯一标识和名称，创建第一个账号池。</span></div>';
-        const codexFiles = apCodexAuthFiles();
-        const hiddenMemberIds = draftMemberIds.filter((id) => !codexFiles.some((file) => apAuthId(file) === id));
-        const hiddenMemberRows = hiddenMemberIds.map((authId) => { const info = apAuthDisplay(authId, codexFiles); return '<div class="check ap-auth-option ap-auth-unavailable"><span class="ap-auth-info"><strong>' + escapeHTML(info.title) + '</strong><small title="' + escapeHTML(info.fileName) + '">' + escapeHTML(info.meta) + '</small></span><small class="ap-auth-state success">当前池成员</small></div>'; }).join('');
-        const visibleMemberRows = codexFiles.map((file) => { const info = apAuthLabel(file); const selected = draftMemberIds.includes(info.id); const stateText = info.disabled ? '已停用' : selected ? '当前池成员' : '可添加'; return '<label class="check ap-auth-option"><input type="checkbox" data-ap-member value="' + escapeHTML(info.id) + '" ' + (selected ? 'checked' : '') + '><span class="ap-auth-info"><strong>' + escapeHTML(info.title) + '</strong><small title="' + escapeHTML(info.fileName) + '">' + escapeHTML(info.meta) + '</small></span><small class="ap-auth-state' + (info.disabled ? ' danger' : selected ? ' success' : '') + '">' + stateText + '</small></label>'; }).join('');
-        const memberPickRows = visibleMemberRows + hiddenMemberRows || '<div class="ap-empty"><strong>暂无可选 Codex 认证文件</strong><span>请先到“认证文件”页面导入或登录 Codex 账号。</span></div>';
-        const memberSummary = '当前池已配置 ' + draftMemberIds.length + ' 个成员 · 可选认证文件 ' + codexFiles.length + ' 个';
         const bindings = selectedPool ? apBindingsForPool(selectedPool.id) : [];
         const boundRows = bindings.length ? bindings.map((binding) => {
           const hash = apHash(binding.apiKeyHash);
@@ -1294,9 +1450,7 @@
         const createBlock = '<div class="ap-create-form"><input data-ap-new-id value="' + escapeHTML(state.ap.newPoolId) + '" placeholder="唯一标识，例如 engineering"><input data-ap-new-name value="' + escapeHTML(state.ap.newPoolName) + '" placeholder="显示名称，例如 研发部"><button class="primary" data-action="ap-create" ' + (state.ap.busy ? 'disabled' : '') + '>创建账号池</button></div>';
         const manageBlock = selectedPool ? '<div class="ap-selected-actions"><span>当前选择：<strong>' + escapeHTML(selectedPool.name) + '</strong> · 策略 v' + escapeHTML(status.version || '-') + '</span><input data-ap-rename value="' + escapeHTML(selectedPool.name) + '" placeholder="修改显示名称"><button class="small" data-action="ap-rename">重命名</button><button class="small" data-action="ap-toggle">' + (selectedPool.enabled ? '停用' : '启用') + '</button><button class="small danger" data-action="ap-remove">删除</button></div>' + queueControls(selectedPool) : '<p class="ap-inline-empty">选择或创建账号池后，可管理池成员与绑定用户。</p>';
         const detail = selectedPool ?
-          '<section class="ap-step"><div class="ap-step-head"><span class="ap-step-number">2</span><div><h3>池内成员</h3><p>勾选本池可用的 Codex 账号；成员仅在启用账号池调度时参与选号。</p></div></div>' +
-          '<div class="ap-toolbar"><span class="selection-count">' + escapeHTML(memberSummary) + '</span><div><button type="button" data-action="ap-select-all-members">全选可见</button><button type="button" data-action="ap-clear-members" ' + (draftMemberIds.length ? '' : 'disabled') + '>清空成员</button></div></div><div class="ap-members">' + memberPickRows + '</div><div class="ap-actions"><button class="primary" data-action="ap-save-members" ' + (state.ap.busy ? 'disabled' : '') + '>保存成员到此池</button></div>' +
-          '</section>' +
+          renderMemberEditor(selectedPool) +
           '<section class="ap-step"><div class="ap-step-head"><span class="ap-step-number">3</span><div><h3>绑定用户</h3><p>为用户分配主池，按已保存的策略调度。未绑定用户继续走全局调度。</p></div></div>' +
           '<p class="ap-session-note"><strong>会话绑定：</strong>同一用户同一 session 在连续空闲超过 2 小时前，不因失败、冷却或满并发换账号。预留只代表已选号、尚未进入准入的请求。</p>' +
           '<div class="ap-field-caption">当前池已绑定（' + bindings.length + '）</div><div class="ap-users ap-bound-list">' + boundRows + '</div>' +
