@@ -13,7 +13,8 @@ html = html.replace("      load();\n    })();", """
                  {poolId:'b',authId:'bob',enabled:true,priority:1}],
         bindings:[{apiKeyHash:'12345678',poolId:'a',crossPoolExempt:true}]};
       const callHost = async (method,path,body) => {
-        if (path.endsWith('/metadata')) return {items:['12345678','bbbbbbbb','cccccccc','dddddddd','eeeeeeee'].map((key,i)=>({
+        if (path.endsWith('/paused')) return {entries:[{key_hash:'ffffffff'}]};
+        if (path.endsWith('/metadata')) return {items:['12345678','bbbbbbbb','cccccccc','dddddddd','eeeeeeee','ffffffff'].map((key,i)=>({
           apiKeyHash:key.padEnd(64,'0'),userName:'Person'+i,departmentId:i===4?'':String(i%2+1),email:'p'+i+'@example.org'
         }))};
         if (method === 'PUT') {
@@ -39,9 +40,9 @@ with sync_playwright() as browser_api:
     page.set_content(html)
     el = page.locator
     assert not errors, errors
-    assert "3" in el("[data-free-members]").inner_text()
+    assert "2" in el("[data-free-members]").inner_text()
     el("[data-free-members]").click()
-    assert el("[data-ap-member]").count() == 3
+    assert el("[data-ap-member]").count() == 2
     el("[data-member-search]").fill("car")
     el("[data-member-bulk]").click()
     el("[data-member-search]").fill("")
@@ -115,6 +116,20 @@ with sync_playwright() as browser_api:
     page.once('dialog', lambda dialog: dialog.dismiss())
     bind.click()
     assert page.evaluate('window.policy.bindings') == after
+    assert not errors, errors
+    page.evaluate("window.policy.bindings.push({apiKeyHash:'99999999',poolId:'a'})")
+    el('[data-action="ap-reload"]').click()
+    el('[data-ap-select="a"]').click()
+    el('[data-user-filter="paused"]').click()
+    assert el('[data-ap-user]').count() == 1 and el('[data-ap-user]').is_disabled()
+    for kind in ('user','member'):
+        section = el('[data-missing="'+kind+'"]')
+        section.locator('summary').click()
+        page.once('dialog', lambda dialog: dialog.accept())
+        section.locator('button').click()
+        assert section.count() == 0
+    assert page.evaluate('window.policy.bindings') == after
+    assert page.evaluate('window.policy.members.map(m=>m.authId)') == ['bob','carol','erin']
     assert not errors, errors
     browser.close()
 print("PASS: filtered selection, draft isolation, retry, preservation, removal and narrow layout")

@@ -1,0 +1,21 @@
+--- a/src/features/plugins/pluginResources.ts
++++ b/src/features/plugins/pluginResources.ts
+@@ -22,5 +22,6 @@
+ const enterpriseAuditSharedPaths = new Set([
+   '/v0/management/enterprise/key-bindings/metadata',
++  '/v0/management/quota/paused',
+   '/v0/management/auth-files',
+   '/v0/management/auth-files/models',
+   '/v0/management/auth-credentials',
+--- a/src/features/plugins/pluginResources.test.ts
++++ b/src/features/plugins/pluginResources.test.ts
+@@ -68,6 +68,9 @@
+     expect(isPluginAPIRequestAllowed('GET', '/v0/management/enterprise-access-audit/audit', 'enterprise-access-audit')).toBe(true);
+     expect(isPluginAPIRequestAllowed('PUT', '/v0/management/enterprise-access-audit/policy', 'enterprise-access-audit')).toBe(true);
+     expect(isPluginAPIRequestAllowed('GET', '/v0/management/enterprise/key-bindings/metadata', 'enterprise-access-audit')).toBe(true);
++    expect(isPluginAPIRequestAllowed('GET', '/v0/management/quota/paused', 'enterprise-access-audit')).toBe(true);
++    expect(isPluginAPIRequestAllowed('PUT', '/v0/management/quota/paused', 'enterprise-access-audit')).toBe(false);
++    expect(isPluginAPIRequestAllowed('GET', '/v0/management/quota/paused', 'other-plugin')).toBe(false);
+     expect(isPluginAPIRequestAllowed('GET', '/v0/management/auth-files', 'enterprise-access-audit')).toBe(true);
+     expect(isPluginAPIRequestAllowed('GET', '/v0/management/auth-credentials', 'enterprise-access-audit')).toBe(true);
+     expect(isPluginAPIRequestAllowed('GET', '/v0/management/auth-files/models?name=codex.json', 'enterprise-access-audit')).toBe(true);

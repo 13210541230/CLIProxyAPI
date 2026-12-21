@@ -61,7 +61,7 @@
     @media(max-width:760px){.member-row{grid-template-columns:auto minmax(0,1fr) auto}.member-tags{grid-column:2/-1}.member-flag{grid-column:3;grid-row:1}.member-tools input{width:100%}}
       #user-editor [hidden]{display:none}
     #user-editor [aria-pressed=true]{color:var(--brand);background:var(--brand-soft);border-color:#aac7ff}
-    #user-editor summary{cursor:pointer;padding:10px 0}
+    #member-editor summary,#user-editor summary{cursor:pointer;padding:10px 0}
     #user-editor .ap-user-state{max-width:32vw;overflow:hidden;text-overflow:ellipsis}
   </style>
 </head>
@@ -311,7 +311,8 @@
       const loadKeyMetadata = async () => {
         try {
           const payload = await callHost('GET', '/v0/management/enterprise/key-bindings/metadata');
-          state.keyMetadata = Array.isArray(payload && payload.items) ? payload.items : [];
+          if (!Array.isArray(payload?.items)) throw new Error('用户信息格式错误');
+          state.keyMetadata = payload.items;
           const availableDepartments = new Set(buildPolicyDepartments().map((option) => option.id));
           state.selectedDepartments = new Set(Array.from(state.selectedDepartments).filter((id) => availableDepartments.has(id)));
           state.metadataError = '';
@@ -923,7 +924,7 @@
 // Account pool management
       const AP = '/v0/management/enterprise-access-audit/account-pool';
       const AP_CONFIG = '/v0/management/plugins/enterprise-access-audit/config';
-      Object.assign(state, { ap: { policy: null, status: null, hostConfig: null, configLoaded: false, authFiles: [], selectedPoolId: '', newPoolId: '', newPoolName: '', selectedDeptId: '', selectedDeptHashes: [], userFilter: 'all', userQuery: '', exemptionQuery: '', renameText: '', limits: [], states: {}, busy: false, apError: '' } });
+      Object.assign(state, { ap: { policy: null, status: null, hostConfig: null, configLoaded: false, authFiles: [], selectedPoolId: '', newPoolId: '', newPoolName: '', selectedDeptId: '', paused: null, selectedDeptHashes: [], userFilter: 'all', userQuery: '', exemptionQuery: '', renameText: '', limits: [], states: {}, busy: false, apError: '' } });
       // Account-pool binding identity: canonical first-8 form so bindings stored
       // as either the full 64-char digest or the runtime short hash resolve the
       // same enterprise-key metadata (mirrors BindingPool on the Go side).
@@ -973,6 +974,8 @@
         state.ap.busy = true; state.ap.apError = ''; render();
         try {
           const snapshot = await callHost('GET', AP);
+          const pauses = await callHost('GET', '/v0/management/quota/paused').catch(() => null);
+          state.ap.paused = Array.isArray(pauses?.entries) ? new Set(pauses.entries.map(entry => apHash(entry.key_hash))) : null;
           const hostConfig = await callHost('GET', AP_CONFIG).catch(() => null);
           const filesPayload = await callHost('GET', '/v0/management/auth-files');
           const credsPayload = await callHost('GET', '/v0/management/auth-credentials');
@@ -1026,7 +1029,8 @@
           const hash = apHash(item.apiKeyHash);
           if (!hash || users.has(hash)) continue;
           const poolId = bindings.get(hash);
-          const group = !poolId ? 'free' : poolId === state.ap.selectedPoolId ? 'current' : 'other';
+          const paused = state.ap.paused?.has(hash);
+          const group = paused ? 'paused' : !state.ap.paused ? 'unknown' : !poolId ? 'free' : poolId === state.ap.selectedPoolId ? 'current' : 'other';
           users.set(hash, {item, hash, poolId, group});
         }
         return Array.from(users.values());
@@ -1043,7 +1047,7 @@
         });
         const empty = $('[data-ap-user-empty]');
         empty.hidden = visible > 0;
-        empty.textContent = state.metadataError ? '用户信息加载失败，请刷新' : query ? '没有匹配的用户' :
+        empty.textContent = state.metadataError ? '用户信息加载失败，请刷新' : !state.ap.paused ? '停用状态不可用，请刷新管理端' : query ? '没有匹配的用户' :
           state.ap.userFilter === 'free' ? '当前范围没有未绑定用户' : '当前范围没有用户';
         $('[data-ap-user-result-count]').textContent = '匹配 ' + visible + ' 个 Key';
         apSyncUserSelectionUI();
@@ -1060,7 +1064,7 @@
       const apBindSelected = async () => {
         const pool = apSelectedPool();
         if (!pool || state.ap.busy) return;
-        const selected = apUserEntries().filter(u => state.ap.selectedDeptHashes.includes(u.hash) && u.group !== 'current');
+        const selected = apUserEntries().filter(u => state.ap.selectedDeptHashes.includes(u.hash) && ['free','other'].includes(u.group));
         if (!selected.length) return;
         const moves = selected.filter(u => u.group === 'other').length;
         if (moves && !window.confirm('将有 ' + moves + ' 个 Key 从其他主池改绑到「' + pool.name + '」，确定继续？')) return;
@@ -1196,7 +1200,9 @@
       const apUnbind = async (hash) => {
         const pool = apSelectedPool();
         if (!pool || state.ap.busy) return;
-        const next = apBuild((p) => { p.bindings = p.bindings.filter((binding) => apHash(binding.apiKeyHash) !== apHash(hash)); });
+        if (!apBindingsForPool(pool.id).some(b => apHash(b.apiKeyHash) === hash)) return;
+        if (!window.confirm('解除「' + pool.name + '」中 Key ' + hash + ' 的主池绑定？不会删除用户。')) return;
+        const next = apBuild(p => { p.bindings = p.bindings.filter(b => b.poolId !== pool.id || apHash(b.apiKeyHash) !== hash); });
         await apPublish(next, '已解除该用户的账号池绑定');
       };
       const queueCounts = () => (state.ap.authFiles.find((file) => file.dispatch_load)?.dispatch_load.queues || {});
@@ -1249,7 +1255,7 @@
             '</tr>';
         }).join('');
       };
-      const renderPoolCards = () => { const stats = apOverviewStats(); const status = state.ap.status || {}; const activation = apSchedulerState(); const syncBadge = activation.effective ? '调度已接管 · 策略 v' + escapeHTML(status.version || '-') : status.ready ? '策略已保存，但调度未接管' : '等待策略'; return '<div class="card"><div class="label">账号池</div><div class="value">' + escapeHTML(stats.pools) + '</div></div>' + memberSummaryCard() + '<div class="card"><div class="label">已绑定用户</div><div class="value">' + escapeHTML(stats.bindings) + '</div><button class="member-link" data-free-users ' + (!apSelectedPool() || state.metadataError ? 'disabled' : '') + '>未绑定用户 · ' + (state.metadataError ? '加载失败' : apUserEntries().filter(u => u.group === 'free').length + ' 个 Key →') + '</button></div><div class="card"><div class="label">运行中 / 排队中</div><div class="value"><b data-ap-total-live="active">' + escapeHTML(stats.active) + '</b> / <b data-ap-total-live="waiting">' + escapeHTML(stats.waiting) + '</b></div><span class="muted ap-card-note">' + syncBadge + '</span></div>'; };
+      const renderPoolCards = () => { const stats = apOverviewStats(); const status = state.ap.status || {}; const activation = apSchedulerState(); const syncBadge = activation.effective ? '调度已接管 · 策略 v' + escapeHTML(status.version || '-') : status.ready ? '策略已保存，但调度未接管' : '等待策略'; return '<div class="card"><div class="label">账号池</div><div class="value">' + escapeHTML(stats.pools) + '</div></div>' + memberSummaryCard() + '<div class="card"><div class="label">已绑定用户</div><div class="value">' + escapeHTML(stats.bindings) + '</div><button class="member-link" data-free-users ' + (!apSelectedPool() || state.metadataError || !state.ap.paused ? 'disabled' : '') + '>未绑定用户 · ' + (state.metadataError ? '加载失败' : !state.ap.paused ? '停用状态未知' : apUserEntries().filter(u => u.group === 'free').length + ' 个 Key →') + '</button></div><div class="card"><div class="label">运行中 / 排队中</div><div class="value"><b data-ap-total-live="active">' + escapeHTML(stats.active) + '</b> / <b data-ap-total-live="waiting">' + escapeHTML(stats.waiting) + '</b></div><span class="muted ap-card-note">' + syncBadge + '</span></div>'; };
       const affinityDefaults = {mode:'smart', busySeconds:3, switchDisabled:true, switchQuota:true, switchFrozen:true, recoveryMinutes:10};
       const affinityModes = [
         ['off','关闭粘滞','每次按当前负载选号'],
@@ -1339,12 +1345,12 @@
           const current = assigned.some(pool => pool.id === state.ap.selectedPoolId);
           const names = assigned.map(pool => pool.name + (pool.enabled ? '' : '（池已停用）'));
           const search = [info.title, info.fileName, info.meta, ...names].join(' ').toLowerCase();
-          return { ...info, current, names, search };
+          return { ...info, disabled:info.disabled || !!apCredential(info.id)?.disabled, current, names, search };
         });
       };
       const memberFilters = {
         all: ['全部', () => true],
-        free: ['未关联任何池', row => !row.names.length],
+        free: ['未关联任何池', row => !row.disabled && !row.names.length],
         other: ['仅在其他池', row => row.names.length && !row.current],
         current: ['当前池成员', row => row.current],
         disabled: ['已停用', row => row.disabled],
@@ -1353,13 +1359,30 @@
       const memberSummaryCard = () => {
         const files = memberCatalog();
         const free = files.filter(memberFilters.free[1]).length;
-        return '<div class="card"><div class="label">Codex 账号 · 已关联 ' + (files.length-free) + '</div><div class="value">' + files.length +
+        return '<div class="card"><div class="label">Codex 账号 · 已关联 ' + files.filter(row => row.names.length).length + '</div><div class="value">' + files.length +
           '</div><button type="button" class="member-link" data-free-members>未关联上游账号 ' + free + ' →</button></div>';
+      };
+      const missingMembers = pool => {
+        const known = new Set([...apCodexAuthFiles().map(apAuthId), ...apCredentialAuthIds()]);
+        return (state.ap.policy?.members || []).filter(m => m.poolId === pool.id && !known.has(m.authId));
+      };
+      const missingLinks = (pool, kind) => {
+        const user = kind === 'user';
+        if (user && state.metadataError) return '';
+        const ids = user ? apBindingsForPool(pool.id).filter(b => !apMetaForHash(b.apiKeyHash)).map(b => apHash(b.apiKeyHash)) :
+          missingMembers(pool).map(m => m.authId);
+        if (!ids.length) return '';
+        return '<details data-missing="' + kind + '"><summary>找不到对应' + (user ? '用户' : '上游账号') + '（' + ids.length + '） · 查看并解除关联</summary>' +
+          '<p>可能已删除或暂不可见。请刷新核实，解除后仅移除当前池关联。</p><div class="ap-users">' +
+          ids.map(id => '<div class="member-bar"><span class="mono">' + escapeHTML(user ? 'Key ' + id : id) +
+            '</span><button class="small danger" ' + (state.ap.busy ? 'disabled ' : '') +
+            (user ? 'data-action="ap-unbind" data-hash="' : 'data-remove-missing="') + escapeHTML(id) + '">解除关联</button></div>').join('') + '</div></details>';
       };
       const renderMemberEditor = pool => `
         <section class="ap-step" id="member-editor">
           <div class="ap-step-head"><span class="ap-step-number">2</span><div><h3>池内成员 · ${escapeHTML(pool.name)}</h3>
           <p>按已保存的归属筛选。加入当前池会保留其他池的关联。停用账号可单独勾选。</p></div></div>
+          ${missingLinks(pool,'member')}
           <div class="member-tools"><div data-member-filters role="group" aria-label="按账号归属筛选"></div>
           <input type="search" data-member-search aria-label="搜索账号" placeholder="搜索邮箱、认证索引、文件名或池名" value="${escapeHTML(memberView.query)}"></div>
           <div class="member-bar"><span data-member-result aria-live="polite"></span>
@@ -1384,6 +1407,13 @@
           search.focus({preventScroll:true});
         };
         if (!root || !pool) return;
+        root.querySelectorAll('[data-remove-missing]').forEach(node => node.onclick = async () => {
+          const id = node.dataset.removeMissing;
+          if (state.ap.busy || !missingMembers(pool).some(m => m.authId === id)) return;
+          if (!window.confirm('从「' + pool.name + '」移除 ' + id + ' 的关联？')) return;
+          const next = apBuild(p => { p.members = p.members.filter(m => m.poolId !== pool.id || m.authId !== id); });
+          if (await apPublish(next, '已移除上游账号关联')) { memberDrafts.get(pool.id)?.delete(id); render(); }
+        });
         const rows = memberCatalog();
         const saved = new Set(apMembers(pool.id));
         const hidden = saved.size - rows.filter(row => row.current).length;
@@ -1499,16 +1529,16 @@
         }).join('') : '<div class="ap-empty"><strong>当前池暂无绑定用户</strong><span>在下方选择部门用户，绑定到当前池。</span></div>';
         const depts = apDepts();
         const users = apUserEntries().filter(u => !state.ap.selectedDeptId || String(u.item.departmentId).trim() === state.ap.selectedDeptId);
-        const filters = [['all','全部用户'],['free','未关联任何池'],['current','当前池'],['other','其他池']].map(([id,label]) => {
+        const filters = [['all','全部用户'],['free','未关联任何池'],['current','当前池'],['other','其他池'],['paused','已停用']].map(([id,label]) => {
           const total = id === 'all' ? users.length : users.filter(u => u.group === id).length;
           return '<button data-user-filter="' + id + '" aria-pressed="' + (state.ap.userFilter === id) + '">' + label + ' (' + total + ')</button>';
         }).join('');
         const deptRows = users.filter(u => state.ap.userFilter === 'all' || state.ap.userFilter === u.group).map(({item,hash,poolId,group}) => {
           const user = apUserLabel(item);
           const search = [user.username,user.department,user.email,item.apiKeyHash].join(' ').toLocaleLowerCase();
-          const status = group === 'current' ? '当前池已绑定' : group === 'free' ? '未绑定' : '已绑定：' + (apPools().find(p => p.id === poolId)?.name || poolId);
+          const status = group === 'paused' ? '已停用' : group === 'unknown' ? '状态未知' : group === 'current' ? '当前池已绑定' : group === 'free' ? '未绑定' : '已绑定：' + (apPools().find(p => p.id === poolId)?.name || poolId);
           return '<label class="check ap-user-option" data-ap-user-row data-search="' + escapeHTML(search) + '">' +
-            '<input type="checkbox" data-ap-user value="' + escapeHTML(hash) + '" ' + (state.ap.selectedDeptHashes.includes(hash) ? 'checked ' : '') + (group === 'current' || state.ap.busy ? 'disabled' : '') + '>' +
+            '<input type="checkbox" data-ap-user value="' + escapeHTML(hash) + '" ' + (state.ap.selectedDeptHashes.includes(hash) ? 'checked ' : '') + (!['free','other'].includes(group) || state.ap.busy ? 'disabled' : '') + '>' +
             '<span class="ap-user-info"><strong>' + escapeHTML(user.username + ' · ' + hash) + '</strong><small>' + escapeHTML(user.department + ' · ' + user.email) + '</small></span>' +
             '<small class="ap-user-state ' + (group === 'current' ? 'success' : '') + '">' + escapeHTML(status) + '</small></label>';
         }).join('');
@@ -1518,6 +1548,7 @@
           renderMemberEditor(selectedPool) +
           '<section class="ap-step" id="user-editor"><div class="ap-step-head"><span class="ap-step-number">3</span><div><h3>绑定用户</h3><p>为用户分配主池，按已保存的策略调度。未绑定用户继续走全局调度。</p></div></div>' +
           '<p class="ap-session-note"><strong>会话绑定：</strong>同一用户同一 session 在连续空闲超过 2 小时前，不因失败、冷却或满并发换账号。预留只代表已选号、尚未进入准入的请求。</p>' +
+          missingLinks(selectedPool,'user') +
           '<div class="ap-section"><div class="member-tools">' + filters + '</div>' +
           '<div class="ap-binding-toolbar"><div class="field"><label>部门</label><select data-ap-dept><option value="">全部部门（含未填）</option>' +
           depts.map(dept => '<option value="' + escapeHTML(dept.id) + '" ' + (dept.id === state.ap.selectedDeptId ? 'selected' : '') + '>' + escapeHTML(dept.name) + '</option>').join('') +
