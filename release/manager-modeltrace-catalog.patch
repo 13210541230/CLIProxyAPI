@@ -1,0 +1,173 @@
+--- a/src/components/quota/CodexModelTraceSection.test.tsx
++++ b/src/components/quota/CodexModelTraceSection.test.tsx
+@@ -64,9 +64,36 @@
+   });
+
++  it('keeps the partial prediction out of the summary card', async () => {
++    mocks.state.mockResolvedValue({ ...state, states: { a: { latest: {
++      model: 'gpt-6.1-sol', status: 'partial', verdict: 'inconclusive',
++      attribution: { prediction: 'gpt-5.6-luna', used_outputs: 2, probability: 1 },
++    } } } });
++    await mount();
++    const summary = JSON.stringify(renderer!.toJSON());
++    expect(summary).toContain('gpt-6.1-sol');
++    expect(summary).toContain('modeltrace.inconclusive');
++    expect(summary).not.toContain('gpt-5.6-luna');
++  });
++
++  it('reloads the catalog on open and blocks unsupported probes', async () => {
++    const root = await mount();
++    await act(async () => namedButton('modeltrace.button').props.onClick());
++    await act(async () => root.findByType('select').props.onChange({ target: { value: 'not-in-bank' } }));
++    expect(namedButton('modeltrace.start').props.disabled).toBe(true);
++    await act(async () => namedButton('modeltrace.start').props.onClick());
++    expect(mocks.start).not.toHaveBeenCalled();
++    await act(async () => namedButton('common.close').props.onClick());
++    mocks.models.mockResolvedValue([{ id: 'gpt-6.3-astra' }]);
++    await act(async () => namedButton('modeltrace.button').props.onClick());
++    expect(mocks.models).toHaveBeenCalledTimes(2);
++    expect(root.findByType('option').props.value).toBe('gpt-6.3-astra');
++    expect(namedButton('modeltrace.start').props.disabled).toBe(true);
++  });
++
+   it('requires model/cost confirmation and sends only the clicked credential', async () => {
+     await mount();
+     await act(async () => namedButton('modeltrace.button').props.onClick());
+     expect(mocks.start).not.toHaveBeenCalled();
+-    expect(renderer!.root.findAllByType('select')[0].findAllByType('option')).toHaveLength(1);
++    expect(renderer!.root.findAllByType('select')[0].findAllByType('option')).toHaveLength(2);
+     expect(JSON.stringify(renderer!.toJSON())).toContain('modeltrace.cost');
+     await act(async () => namedButton('modeltrace.start').props.onClick());
+--- a/src/components/quota/CodexModelTraceSection.tsx
++++ b/src/components/quota/CodexModelTraceSection.tsx
+@@ -6,5 +6,5 @@
+ import { useAuthStore } from '@/stores';
+ import { authFilesApi } from '@/services/api/authFiles';
+-import { modelTraceApi, type ModelTraceState, type ModelTraceRecord, type ModelTraceModel } from '@/services/api/modelTrace';
++import { modelTraceApi, type ModelTraceState, type ModelTraceRecord } from '@/services/api/modelTrace';
+ import type { AuthFileItem } from '@/types';
+ import { QuotaSection } from './QuotaSection';
+@@ -17,5 +17,5 @@
+ type Selection = { scope: Scope; file: AuthFileItem; mode: 'start' | 'details' };
+ type Snapshot = { scope: Scope; data?: ModelTraceState; error?: string; unsupported?: boolean };
+-type DialogData = { file: AuthFileItem; models?: ModelTraceModel[]; model?: string; record?: ModelTraceRecord; loading: boolean; error?: string };
++type DialogData = { file: AuthFileItem; models?: ReturnType<typeof supportedModelTraceModels>; model?: string; record?: ModelTraceRecord; loading: boolean; error?: string };
+ interface Props {
+   refreshFiles?: () => Promise<AuthFileItem[] | undefined>;
+@@ -116,5 +116,5 @@
+           if (controller.signal.aborted) return;
+           const models = supportedModelTraceModels(bank, catalog);
+-          setDialogData({ file, models, model: models[0]?.id ?? '', loading: false });
++          setDialogData({ file, models, model: models.find((model) => model.covered)?.id ?? models[0]?.id ?? '', loading: false });
+         }
+       } catch (error: unknown) {
+@@ -153,7 +153,8 @@
+   };
+   const dialog = dialogData?.file === selected?.file ? dialogData : undefined;
++  const covered = dialog?.models?.some((model) => model.id === dialog.model && model.covered);
+   const selectedBusy = pending.some((operation) => operation.scope === scope && operation.authIndex === (selected && modelTraceAuthIndex(selected.file)));
+   const start = async () => {
+-    if (loading || current?.error || !selected || !dialog?.model || selectedState?.running) return;
++    if (loading || current?.error || !selected || !covered || !dialog?.model || selectedState?.running) return;
+     const authIndex = modelTraceAuthIndex(selected.file);
+     const operation = beginMutation(authIndex);
+@@ -239,5 +240,5 @@
+             {state.running
+               ? t('modeltrace.previous', { label: t(`modeltrace.${getModelTraceLabel({ latest: state.latest })}`), time: formatTime(state.latest.time) })
+-              : <><span>{state.latest.model}{state.latest.attribution ? ` → ${state.latest.attribution.prediction}` : ''}</span><span>{formatTime(state.latest.time)}</span></>}
++              : <><span>{state.latest.model}{getModelTraceMatch(state.latest) !== 'match_unknown' && state.latest.attribution ? ` → ${state.latest.attribution.prediction}` : ''}</span><span>{formatTime(state.latest.time)}</span></>}
+           </div>}
+           {state?.latest && !state.running && <div className={styles.meta}>
+@@ -262,5 +263,5 @@
+         <Button variant="secondary" onClick={() => setSelection(null)}>{t('common.close')}</Button>
+         {selected?.mode === 'start' && <Button onClick={() => void start()}
+-          disabled={disabled || loading || Boolean(current?.error) || selectedBusy || dialog?.loading || !dialog?.model || Boolean(selectedState?.running)}>{t('modeltrace.start')}</Button>}
++          disabled={disabled || loading || Boolean(current?.error) || selectedBusy || dialog?.loading || !covered || !dialog?.model || Boolean(selectedState?.running)}>{t('modeltrace.start')}</Button>}
+       </>}>
+       <div className={styles.dialogBody}>
+@@ -268,8 +269,9 @@
+           <div className={styles.cost}>{t('modeltrace.cost')}</div>
+           <label className={styles.modelLabel}>{t('modeltrace.model')}</label>
+-          <Select value={dialog?.model ?? ''} options={(dialog?.models ?? []).map((model) => ({ value: model.id, label: model.display_name || model.id }))}
++          <Select searchable value={dialog?.model ?? ''} options={(dialog?.models ?? []).map((model) => ({ value: model.id, label: model.covered ? model.id : `${model.id} · ${t('modeltrace.no_reference')}` }))}
+             onChange={(model) => setDialogData((previous) => previous ? { ...previous, model } : previous)}
+             disabled={Boolean(dialog?.loading || !dialog?.models?.length)} ariaLabel={t('modeltrace.model')} fullWidth />
+-          {dialog?.loading ? <p className={styles.note}>{t('modeltrace.loading_models')}</p> : dialog?.models?.length === 0 && <p className={styles.note}>{t('modeltrace.no_models')}</p>}
++          {dialog?.loading ? <p className={styles.note}>{t('modeltrace.loading_models')}</p> : dialog?.models?.length === 0 ? <p className={styles.note}>{t('modeltrace.no_models')}</p> :
++            dialog?.model && !covered && <p className={styles.note} role="status">{t('modeltrace.no_reference_hint')}</p>}
+         </>}
+         <p className={styles.note}>{t('modeltrace.caveat')}</p>
+--- a/src/components/quota/modelTracePresentation.test.ts
++++ b/src/components/quota/modelTracePresentation.test.ts
+@@ -39,9 +39,11 @@
+     expect(getModelTraceMatch({ ...record, attribution: { ...record.attribution!, used_outputs: 2 } })).toBe('match_unknown');
+   });
+-  it('offers only exact candidate-bank models supported by the credential', () => {
+-    const bank = [{ id: 'gpt-5.5', display_name: 'GPT 5.5' }, { id: 'gpt-6-luna', display_name: 'GPT 6' }];
+-    expect(supportedModelTraceModels(bank, [{ id: 'gpt-5.5' }, { id: 'custom-alias' }])).toEqual([bank[0]]);
++  it('preserves proxy order and requires exact reference IDs even for aliases', () => {
++    const bank = [{ id: 'gpt-5.5', display_name: 'GPT 5.5' }, { id: 'retired', display_name: 'Old' }];
++    const catalog = ['gpt-6.3-astra', 'gpt-5.5', 'openai/gpt-5.5', 'gpt-5.5', ''].map(id => ({ id }));
++    expect(supportedModelTraceModels(bank, catalog).map(m => [m.id, m.covered])).toEqual([
++      ['gpt-6.3-astra', false], ['gpt-5.5', true], ['openai/gpt-5.5', false],
++    ]);
+     expect(supportedModelTraceModels(bank, [])).toEqual([]);
+-    expect(supportedModelTraceModels(bank, [{ id: 'openai/gpt-5.5' }])).toEqual([]);
+   });
+ });
+--- a/src/components/quota/modelTracePresentation.ts
++++ b/src/components/quota/modelTracePresentation.ts
+@@ -28,8 +28,11 @@
+
+ export const supportedModelTraceModels = (
+-  bank: ModelTraceModel[], catalog: Array<{ id: string }>,
+-): ModelTraceModel[] => {
+-  const ids = new Set(catalog.map((model) => model.id));
+-  return bank.filter((model) => ids.has(model.id));
++  bank: ModelTraceModel[], catalog: Array<{ id: string; display_name?: string }>,
++): Array<ModelTraceModel & { covered: boolean }> => {
++  const references = new Set(bank.map((model) => model.id));
++  const unique = new Map(catalog.filter((model) => model.id?.trim()).map((model) => [model.id, model]));
++  return Array.from(unique.values(), ({ id, display_name }) => ({
++    id, display_name: display_name || id, covered: references.has(id),
++  }));
+ };
+
+--- a/src/i18n/modelTrace.ts
++++ b/src/i18n/modelTrace.ts
+@@ -10,5 +10,7 @@
+   cost: 'Three challenges per check: approximately 42,000 input tokens before output and retries. This consumes the selected account’s quota.',
+   caveat: 'ModelTrace identifies the closest model in a limited candidate bank. Only the gpt-5.6-luna fingerprint is marked as suspected degradation; other fingerprints, including gpt-6-luna, are not. Fingerprint matching is shown separately. Partial or low-confidence results remain inconclusive; the probability is not a degradation probability.',
+-  no_models: 'No supported model is covered by this candidate bank.',
++  no_reference: 'No reference',
++  no_reference_hint: 'No reference fingerprint for this model. Detection is unavailable.',
++  no_models: 'No models returned for this credential.',
+   loading_models: 'Loading supported models…', loading_record: 'Loading evidence…',
+   upgrade: 'This CPA version does not support native ModelTrace. Upgrade the backend; quota features remain available.',
+@@ -32,5 +34,7 @@
+   cost: '每次执行三条挑战，预计约 4.2 万输入 Token，未含输出和重试；会消耗当前认证账号的额度。',
+   caveat: 'ModelTrace 仅在有限候选库中识别最接近的模型。仅 gpt-5.6-luna 指纹标为疑似降智，其他指纹（含 gpt-6-luna）标为未发现降智；与目标模型的指纹匹配结果单独展示。部分或低置信结果仍为未确定，归因概率不等于降智概率。',
+-  no_models: '当前认证没有候选库覆盖的可用模型。',
++  no_reference: '暂无指纹',
++  no_reference_hint: '代理支持此模型，当前指纹库尚未收录，暂不能检测。',
++  no_models: '代理未返回此账号的可用模型。',
+   loading_models: '正在加载可用模型…', loading_record: '正在加载检测证据…',
+   upgrade: '当前 CPA 版本不支持原生 ModelTrace，请升级后端；原有配额功能不受影响。',
+@@ -54,5 +58,7 @@
+   cost: '每次執行三條挑戰，預計約 4.2 萬輸入 Token，未含輸出和重試；會消耗目前認證帳號的額度。',
+   caveat: 'ModelTrace 僅在有限候選庫中識別最接近的模型。僅 gpt-5.6-luna 指紋標為疑似降智，其他指紋（含 gpt-6-luna）標為未發現降智；與目標模型的指紋匹配結果單獨顯示。部分或低信心結果仍為未確定，歸因機率不等於降智機率。',
+-  no_models: '目前認證沒有候選庫涵蓋的可用模型。',
++  no_reference: '暫無指紋',
++  no_reference_hint: '代理支援此模型，目前指紋庫尚未收錄，暫不能檢測。',
++  no_models: '代理未傳回此帳號的可用模型。',
+   loading_models: '正在載入可用模型…', loading_record: '正在載入檢測證據…',
+   upgrade: '目前 CPA 版本不支援原生 ModelTrace，請升級後端；原有配額功能不受影響。',
+@@ -76,5 +82,7 @@
+   cost: 'Три задания: примерно 42 000 входных токенов без учёта вывода и повторов. Расходуется квота выбранного аккаунта.',
+   caveat: 'ModelTrace выбирает ближайшую модель в ограниченном наборе. Только отпечаток gpt-5.6-luna отмечается как подозрение на деградацию; остальные, включая gpt-6-luna, — нет. Совпадение с целевой моделью показывается отдельно. Неполные или низкоуверенные результаты остаются неопределёнными; вероятность не означает вероятность деградации.',
+-  no_models: 'В наборе кандидатов нет поддерживаемой модели.',
++  no_reference: 'Нет эталона',
++  no_reference_hint: 'Для этой модели пока нет эталона. Проверка недоступна.',
++  no_models: 'Нет моделей для этой учётной записи.',
+   upgrade: 'Эта версия CPA не поддерживает ModelTrace. Обновите сервер; функции квот остаются доступными.',
+ };

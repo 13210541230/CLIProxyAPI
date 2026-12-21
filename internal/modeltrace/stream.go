@@ -18,7 +18,8 @@ import (
 //go:embed data/PLUGIN-LICENSE
 var PluginLicense string
 
-const maxWire = 2 * 1024 * 1024
+// Reasoning events and per-token SSE metadata can exceed the answer size by orders of magnitude.
+const maxWire = 8 * 1024 * 1024
 const maxFrame = 256 * 1024
 
 type ModelExecutor interface {

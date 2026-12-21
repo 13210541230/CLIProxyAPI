@@ -112,6 +112,27 @@ func TestModelTraceSDKLineSizeIncludesWhitespace(t *testing.T) {
 	}
 }
 
+func TestModelTraceLongReasoningStream(t *testing.T) {
+	for _, sdk := range []bool{true, false} {
+		chunks := make(chan handlers.ModelExecutionChunk, 16)
+		line := `data: {"type":"response.reasoning_summary_text.delta","delta":"` + strings.Repeat("x", 192*1024) + `"}`
+		end := ""
+		if !sdk {
+			end = "\n\n"
+		}
+		for i := 0; i < 12; i++ {
+			chunks <- handlers.ModelExecutionChunk{Payload: []byte(line + end)}
+		}
+		chunks <- handlers.ModelExecutionChunk{Payload: []byte(`data: {"type":"response.output_text.delta","delta":"42"}` + end)}
+		chunks <- handlers.ModelExecutionChunk{Payload: []byte(`data: {"type":"response.completed","response":{"usage":{"output_tokens":1200}}}` + end)}
+		close(chunks)
+		out, err := readStreamFramed(context.Background(), chunks, sdk)
+		if err != nil || out.Text != "42" || out.OutputTokens != 1200 {
+			t.Fatalf("sdk=%v: text length %d, tokens %d, error %v", sdk, len(out.Text), out.OutputTokens, err)
+		}
+	}
+}
+
 func TestModelTraceSDKFailureCompletionAndLimits(t *testing.T) {
 	for _, line := range []string{
 		`data: {"type":"response.failed"}`,
@@ -127,7 +148,7 @@ func TestModelTraceSDKFailureCompletionAndLimits(t *testing.T) {
 			t.Fatal("accepted unsuccessful SDK stream", line[:min(len(line), 50)])
 		}
 	}
-	chunks := make(chan handlers.ModelExecutionChunk, 12)
+	chunks := make(chan handlers.ModelExecutionChunk, maxWire/maxFrame+1)
 	for i := 0; i <= maxWire/maxFrame; i++ {
 		chunks <- handlers.ModelExecutionChunk{Payload: []byte(":" + strings.Repeat("x", maxFrame-1))}
 	}
