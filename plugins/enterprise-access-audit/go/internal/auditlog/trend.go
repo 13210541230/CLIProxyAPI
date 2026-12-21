@@ -10,15 +10,17 @@ type TrendWindow struct {
 }
 
 type Trend struct {
-	From     int64              `json:"from"`
-	To       int64              `json:"to"`
-	Step     int64              `json:"step"`
-	All      Series             `json:"all"`
-	Pools    map[string]*Series `json:"pools"`
-	Names    map[string]string  `json:"names"`
-	bindings map[string]string
-	day      int64
-	size     int
+	Today      int `json:"today"`
+	todayStart int64
+	From       int64              `json:"from"`
+	To         int64              `json:"to"`
+	Step       int64              `json:"step"`
+	All        Series             `json:"all"`
+	Pools      map[string]*Series `json:"pools"`
+	Names      map[string]string  `json:"names"`
+	bindings   map[string]string
+	day        int64
+	size       int
 }
 
 const daySeconds = 86400
@@ -32,28 +34,34 @@ func newTrend(window *TrendWindow) *Trend {
 	if from < 0 || to <= from || to > day+daySeconds {
 		return nil
 	}
-	step := int64(60)
-	switch {
-	case to-from > 6*3600:
-		step = 900
-	case to-from > 2*3600:
-		step = 300
-	}
-	return &Trend{Pools: make(map[string]*Series), Names: window.Names, bindings: window.Bindings, From: from, To: to, Step: step, day: day, size: int((to - from + step - 1) / step)}
+	const step = 60
+	now := time.Now().Unix()
+	todayStart := (now+28800)/daySeconds*daySeconds - 28800
+	return &Trend{todayStart: todayStart, Pools: make(map[string]*Series), Names: window.Names, bindings: window.Bindings, From: from, To: to, Step: step, day: day, size: int((to - from + step - 1) / step)}
 }
 
 type Series struct {
-	Counts    [3][]int `json:"counts"`
-	Estimated [3]int   `json:"estimated"`
-	Active    int      `json:"active"`
-	keys      map[string]struct{}
+	DurationMS [3][]int64 `json:"duration_ms"`
+	Timed      [3][]int   `json:"timed"`
+	Counts     [3][]int   `json:"counts"`
+	Estimated  [3]int     `json:"estimated"`
+	Active     int        `json:"active"`
+	keys       map[string]struct{}
 }
 
-func (s *Series) add(index, bucket, size int, key string, estimated bool) {
+func (s *Series) add(index, bucket, size int, record *Record, estimated bool) {
 	if s.Counts[index] == nil {
 		s.Counts[index] = make([]int, size)
 	}
 	s.Counts[index][bucket]++
+	if ms, ok := record.Stages["total_ms"]; ok && ms >= 0 {
+		if s.Timed[index] == nil {
+			s.Timed[index] = make([]int, size)
+			s.DurationMS[index] = make([]int64, size)
+		}
+		s.Timed[index][bucket]++
+		s.DurationMS[index][bucket] += ms
+	}
 	if estimated {
 		s.Estimated[index]++
 	}
@@ -61,7 +69,7 @@ func (s *Series) add(index, bucket, size int, key string, estimated bool) {
 		if s.keys == nil {
 			s.keys = make(map[string]struct{})
 		}
-		s.keys[key] = struct{}{}
+		s.keys[record.KeyHash] = struct{}{}
 		s.Active = len(s.keys)
 	}
 }
@@ -70,6 +78,9 @@ func (s *Series) add(index, bucket, size int, key string, estimated bool) {
 // An explicit empty primary pool is unbound, even after a later reassignment.
 func (t *Trend) observe(record *Record, matched bool) {
 	ts := record.CreatedAt.Unix()
+	if matched && ts >= t.todayStart && ts < t.todayStart+daySeconds {
+		t.Today++
+	}
 	if ts < t.day-7*daySeconds || ts >= t.day+daySeconds {
 		return
 	}
@@ -98,6 +109,6 @@ func (t *Trend) observe(record *Record, matched bool) {
 		t.Pools[id] = series
 	}
 	bucket := int((aligned - t.From) / t.Step)
-	series.add(index, bucket, t.size, record.KeyHash, estimated)
-	t.All.add(index, bucket, t.size, record.KeyHash, estimated)
+	series.add(index, bucket, t.size, record, estimated)
+	t.All.add(index, bucket, t.size, record, estimated)
 }

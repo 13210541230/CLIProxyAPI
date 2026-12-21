@@ -11,11 +11,13 @@ html = html.replace("      load();\n    })();", """
         window.calls.push(path);
         const params=new URLSearchParams(path.split('?')[1]);
         const from=Number(params.get('trend_from')), to=Number(params.get('trend_to'));
-        const step=to-from>21600?900:60, n=Math.ceil((to-from)/step);
+        const step=60, n=Math.ceil((to-from)/step);
         const data=scale=>({counts:[1,2,3].map(k=>k===3 && window.missing?null:
           Array.from({length:n},(_,j)=>Math.round(scale*(18+11*Math.sin(j*.24+k)+3*Math.cos(j*1.5))))),
+          timed:[1,2,3].map(()=>Array.from({length:n},(_,j)=>j===1?0:2)),
+          duration_ms:[1,2,3].map(()=>Array.from({length:n},(_,j)=>j===1?0:500+100*(j%6))),
           active:scale*4,estimated:[0,0,3]});
-        return {trend:{from,to,step,all:data(3),names:{a:'研发池',b:'产品池'},pools:{a:data(2),b:data(1)}}};
+        return {pagination:{total:32435,page:1,page_size:25},trend:{today:18715,from,to,step,all:data(3),names:{a:'研发池',b:'产品池'},pools:{a:data(2),b:data(1)}}};
       };
       state.loading=false;
       trendView.date='2026-01-08';
@@ -32,7 +34,15 @@ with sync_playwright() as pw:
     page.set_content(html)
     el = page.locator
     assert not errors, errors
-    assert el(".trend-plot polyline").count() == 3
+    assert el("[data-metric=requests] path").count() == 3
+    assert el(".audit-totals .value").all_inner_texts()[:2] == ["32435", "18715"]
+    assert el(".trend-plot").count() == 2
+    assert el("[data-metric=latency]").get_attribute("aria-valuemax") == "1439"
+    assert el("[data-metric=latency] path").count() == 3
+    el("[data-metric=requests]").focus()
+    assert "250 ms" in el("[data-metric=latency] .trend-tip").inner_text()
+    el("[data-metric=requests]").press("ArrowRight")
+    assert "无样本" in el("[data-metric=latency] .trend-tip").inner_text()
     el("[data-trend-pool]").select_option("p:a")
     assert "活跃 Key 8" in el(".trend").inner_text()
     el("[data-trend-rank] summary").click()
@@ -40,20 +50,21 @@ with sync_playwright() as pw:
     assert el("[data-trend-pool]").input_value() == "p:b"
     assert page.evaluate("calls.length") == 1
     assert "较上周同日" in el("[data-trend-rank]").inner_text()
-    el(".trend-plot").hover()
-    assert "上周同日" in el(".trend-tip").inner_text()
-    before = int(el(".trend-plot").get_attribute("aria-valuenow"))
-    el(".trend-plot").press("ArrowRight")
-    assert int(el(".trend-plot").get_attribute("aria-valuenow")) == before + 1
+    el("[data-metric=requests]").hover()
+    assert "上周同日" in el("[data-metric=requests] .trend-tip").inner_text()
+    before = int(el("[data-metric=requests]").get_attribute("aria-valuenow"))
+    el("[data-metric=requests]").press("ArrowRight")
+    assert int(el("[data-metric=requests]").get_attribute("aria-valuenow")) == before + 1
     page.evaluate("window.missing=true")
     el('[name="start"]').fill("09:00")
     el('[name="end"]').fill("10:00")
     el(".trend-controls button.primary").click()
     assert "无记录" in el(".trend-key").inner_text()
+    assert el("[data-metric=latency]").get_attribute("aria-valuemax") == "59"
     assert "每 1 分钟" in el(".trend").inner_text()
-    assert el(".trend-plot polyline").count() == 2
+    assert el("[data-metric=requests] path").count() == 2
     el('[data-trend-line="1"]').click()
-    assert el(".trend-plot polyline").count() == 1
+    assert el("[data-metric=requests] path").count() == 1
     el('[name="end"]').fill("08:00")
     el(".trend-controls button.primary").click()
     assert page.evaluate("calls.length") == 2

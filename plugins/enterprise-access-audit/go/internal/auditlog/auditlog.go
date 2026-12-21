@@ -686,7 +686,7 @@ func mergeDraft(current, next Record) Record {
 	if next.ID == 0 {
 		next.ID = current.ID
 	}
-	if next.CreatedAt.IsZero() {
+	if !current.CreatedAt.IsZero() {
 		next.CreatedAt = current.CreatedAt
 	}
 	return next
@@ -699,7 +699,9 @@ func mergeFinal(draft, final Record) Record {
 	if draft.PrimaryPoolID != nil {
 		final.PrimaryPoolID = draft.PrimaryPoolID
 	}
-	final.CreatedAt = draft.CreatedAt
+	if final.CreatedAt.IsZero() {
+		final.CreatedAt = draft.CreatedAt
+	}
 	final.Text = draft.Text
 	final.TextAvailable = draft.TextAvailable
 	final.TextFromHistory = draft.TextFromHistory

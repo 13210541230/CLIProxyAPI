@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/plugins/enterprise-access-audit/go/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/plugins/enterprise-access-audit/go/internal/model"
@@ -421,5 +422,27 @@ func TestContinuationAuditUserOnly(t *testing.T) {
 	}
 	if got, err := readRecord(m, "tool"); err != nil || got.Text != "real prompt" || !got.TextAvailable || !got.TextFromHistory {
 		t.Fatalf("user text missing: %+v %v", got, err)
+	}
+}
+
+func TestAuditRequestStartTime(t *testing.T) {
+	h, m := newTestHandler(t)
+	ctx := context.Background()
+	start := time.Now().UTC().Truncate(time.Minute).Add(-time.Second)
+	for _, id := range []string{"with-draft", "completion-only"} {
+		metadata := map[string]any{RequestPathMetadataKey: "/v1/chat/completions", KeyHashMetadataKey: "deadbeef"}
+		if id == "with-draft" {
+			if _, err := h.Intercept(ctx, Request{RequestID: id, SourceFormat: "openai", Model: "test", Metadata: metadata}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := h.Complete(ctx, Completion{RequestID: id, SourceFormat: "openai", Model: "test", Metadata: metadata, Outcome: "succeeded", StatusCode: 200, StartedAt: start, Stages: map[string]int64{"total_ms": 3100}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := readRecord(m, id)
+		if err != nil || !r.CreatedAt.Equal(start) || r.Stages["total_ms"] != 3100 {
+			t.Fatal("start time or elapsed lost", err, r.CreatedAt, r.Stages)
+		}
 	}
 }

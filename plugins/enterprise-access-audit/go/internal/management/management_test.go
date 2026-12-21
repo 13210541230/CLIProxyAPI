@@ -364,7 +364,7 @@ func TestAuditTrendIndependentOfPage(t *testing.T) {
 		Records []auditResponse
 	}
 	decodeResponse(t, resp, &payload)
-	if len(payload.Records) != 1 || len(payload.Trend.All.Counts) != 3 || payload.Trend.All.Counts[0][0] != 2 {
+	if len(payload.Records) != 1 || len(payload.Trend.All.Counts) != 3 || len(payload.Trend.All.Counts[0]) != 1440 || payload.Trend.All.Counts[0][0] != 1 || payload.Trend.All.Counts[0][2] != 1 {
 		t.Fatalf("bad response: %s", resp.Body)
 	}
 	if payload.Trend.Pools["original"].Active != 1 || payload.Trend.Pools["new"].Active != 1 || payload.Trend.Pools["new"].Estimated[0] != 1 {

@@ -27,3 +27,24 @@ func TestTrendSnapshotsAndMissingDays(t *testing.T) {
 		t.Fatal("weekday alignment")
 	}
 }
+
+func TestMinuteSeriesAndIndependentToday(t *testing.T) {
+	start := time.Date(2026, 12, 20, 16, 0, 0, 0, time.UTC)
+	trend := newTrend(&TrendWindow{From: start, To: start.Add(24 * time.Hour)})
+	trend.todayStart = start.Add(48 * time.Hour).Unix()
+	pool := "alpha"
+	for _, ms := range []int64{1200, 0, -1, 600} {
+		trend.observe(&Record{CreatedAt: start.Add(59 * time.Second), PrimaryPoolID: &pool, Stages: map[string]int64{"total_ms": ms}}, true)
+	}
+	trend.observe(&Record{CreatedAt: start.Add(time.Minute), PrimaryPoolID: &pool}, true)
+	trend.observe(&Record{CreatedAt: start.Add(48 * time.Hour)}, true)
+	trend.observe(&Record{CreatedAt: start.Add(48 * time.Hour)}, false)
+	if trend.Today != 1 || trend.Step != 60 {
+		t.Fatal("today or interval", trend.Today, trend.Step)
+	}
+	for _, s := range []*Series{&trend.All, trend.Pools[pool]} {
+		if len(s.Counts[0]) != 1440 || s.Counts[0][0] != 4 || s.Counts[0][1] != 1 || s.Timed[0][0] != 3 || s.DurationMS[0][0] != 1800 || s.Timed[0][1] != 0 {
+			t.Fatal("incorrect minute counts or latency")
+		}
+	}
+}

@@ -73,6 +73,15 @@
     .trend-key [aria-pressed=false]{opacity:.55;text-decoration:line-through}
     .trend-note{color:var(--muted);font-size:12px;line-height:1.8}
     .trend-note strong{color:#ad5a08}
+    .trend-title{font-size:14px;margin:16px 0 0}
+    .trend-empty{position:absolute;top:45%;left:50%;transform:translateX(-50%);background:var(--panel,#fff);color:var(--muted);font-size:13px}
+    .cards.audit-totals{grid-template-columns:repeat(5,minmax(0,1fr))}
+    .cards.audit-totals .card:nth-child(2){--ink:#086779;--tint:#dff5fa}
+    .cards.audit-totals .card:nth-child(3){--ink:#07755d;--tint:#dbf6eb}
+    .cards.audit-totals .card:nth-child(4){--ink:#a0520a;--tint:#ffefd3}
+    .cards.audit-totals .card:nth-child(5){--ink:#6643ba;--tint:#eee8ff}
+    @media(max-width:1350px){.audit-totals .card small,.audit-totals .card select{display:block;position:static;margin-top:3px}}
+    @media(max-width:820px){.cards.audit-totals{grid-template-columns:repeat(2,minmax(0,1fr))}.audit-totals .card:last-child{grid-column:1/-1}}
     .trend-plot{height:196px;position:relative;margin:16px 22px 32px 55px;touch-action:pan-y}
     .trend-plot svg{position:absolute;width:100%;height:100%;inset:0;overflow:visible;stroke-linejoin:round;stroke-linecap:round}
     .trend-grid,.trend-tick,.trend-grid span,.trend-cursor,.trend-tip{position:absolute;font-size:12px;color:var(--muted)}
@@ -80,7 +89,7 @@
     .trend-grid span{right:calc(100% + 8px);transform:translateY(-50%)}
     .trend-tick{top:100%;transform:translateX(-50%)}
     .trend-cursor{height:100%;border-left:1px solid #94a3b8}
-    .trend-tip{pointer-events:none;top:6px;background:#14233b;color:white;padding:9px 12px;white-space:pre-line;line-height:1.8;box-shadow:0 4px 16px #14233b29;border-radius:8px;width:150px;z-index:2}
+    .trend-tip{pointer-events:none;top:6px;background:#14233b;color:white;padding:9px 12px;white-space:pre-line;line-height:1.8;box-shadow:0 4px 16px #14233b29;border-radius:8px;width:198px;max-width:100%;z-index:2}
     .trend summary{cursor:pointer;color:var(--brand);margin:12px 0 4px}
     .trend .table{min-width:870px}
     .trend-plot:focus-visible{outline:2px solid var(--brand);outline-offset:4px}
@@ -402,27 +411,52 @@
             <button class="primary">查询趋势</button><button type="button" data-trend-today>今天</button>
           </form><div class="trend-data">${t?trendChart(t):'<p class="muted">暂无匹配的审计数据</p>'}</div>`:''}</section>`;
       };
-      const trendChart = t => {
-        const v=trendView, row=trendSeries(t,v.pool), counts=trendCounts(t,row);
-        const days=[0,1,7].map(d=>trendDate((t.from-d*86400)*1000));
-        const names=trendLabels.map((name,i)=>!i && days[0]===trendDate(Date.now())?'今天':i===1 && days[0]===trendDate(Date.now())?'昨天':name);
-        const n=Math.ceil((t.to-t.from)/t.step);
-        const values=counts.map(trendSum);
-        const peak=Math.max(0,...counts.flatMap((a,i)=>v.visible[i] && a?a:[]));
+      const trendLatency = (t,row) => trendCounts(t,row).map((a,i)=>a && a.map((_,j)=>{
+        const n=row.timed?.[i]?.[j];
+        return n ? row.duration_ms[i][j]/n : null;
+      }));
+      const trendPlot = (t,data,metric,title) => {
+        const n=Math.ceil((t.to-t.from)/60),v=trendView;
+        const samples=data.flatMap((a,i)=>v.visible[i] && a?a.filter(x=>x!=null):[]);
+        const peak=Math.max(0,...samples);
         const unit=Math.pow(10,Math.floor(Math.log10(Math.max(1,peak/4))));
         const top=Math.max(1,Math.ceil(peak/(unit*4)))*unit*4;
         const x=j=>n===1?500:1000*j/(n-1);
         const y=value=>188-184*value/top;
-        const endText=trendDate(t.to*1000)!==days[0]?'24:00':trendClock(t.to);
-        const legend=names.map((name,i)=>`<button data-trend-line="${i}" aria-pressed="${v.visible[i]}" style="--line-color:${trendColors[i]}">
-          <i></i>${name} · ${days[i].slice(5)} <b>${trendNumber(values[i])}</b></button>`).join('');
-        const paths=counts.map((a,i)=>!a||!v.visible[i]?'':n===1?`<circle cx="500" cy="${y(a[0])}" r="4" fill="${trendColors[i]}"/>`:`<polyline fill="none" stroke="${trendColors[i]}" stroke-width="${i?2:2.7}" vector-effect="non-scaling-stroke" stroke-dasharray="${['none','7 4','2 4'][i]}" points="${a.map((c,j)=>x(j)+','+y(c)).join(' ')}"/>`).reverse().join('');
-        const ticks=Math.min(n,window.innerWidth<520?3:5);
+        const paths=data.map((a,i)=>{
+          if(!a || !v.visible[i]) return '';
+          const points=[];
+          a.forEach((value,j)=>{
+            if(value==null)return;
+            const first=a[j-1]==null;
+            points.push((first?'M':'L')+x(j).toFixed(2)+' '+y(value).toFixed(2));
+            if(first && a[j+1]==null) points.push('h0.1');
+          });
+          return points.length?`<path fill="none" stroke="${trendColors[i]}" stroke-width="${i?1.6:2}" vector-effect="non-scaling-stroke" stroke-dasharray="${['none','7 4','2 4'][i]}" d="${points.join(' ')}"/>`:'';
+        }).reverse().join('');
+        const ticks=Math.min(n,window.innerWidth<520?3:6);
         const grid=Array.from({length:5},(_,k)=>`<div class="trend-grid" style="top:${y(k*top/4)}px"><span>${trendNumber(k*top/4)}</span></div>`).join('');
         const axis=Array.from({length:ticks},(_,k)=>{
           const j=Math.round(k*(n-1)/Math.max(1,ticks-1));
-          return `<span class="trend-tick" style="left:${x(j)/10}%">${trendClock(t.from+j*t.step)}</span>`;
+          return `<span class="trend-tick" style="left:${x(j)/10}%">${trendClock(t.from+j*60)}</span>`;
         }).join('');
+        return `<h3 class="trend-title">${title}</h3>
+          <div class="trend-plot" data-metric="${metric}" role="slider" tabindex="0" aria-label="${title}，按左右键逐分钟查看" aria-valuemin="0" aria-valuemax="${n-1}" aria-valuenow="0">
+          ${grid}${axis}<svg viewBox="0 0 1000 196" preserveAspectRatio="none" aria-hidden="true">${paths}</svg>
+          ${samples.length?'':'<span class="trend-empty">当前可见时段暂无样本</span>'}
+          <div class="trend-cursor" hidden></div><div class="trend-tip" hidden></div></div>`;
+      };
+      const trendChart = t => {
+        const v=trendView, row=trendSeries(t,v.pool), counts=trendCounts(t,row);
+        const days=[0,1,7].map(d=>trendDate((t.from-d*86400)*1000));
+        const names=trendLabels.map((name,i)=>!i && days[0]===trendDate(Date.now())?'今天':i===1 && days[0]===trendDate(Date.now())?'昨天':name);
+        const values=counts.map(trendSum);
+        const latency=trendLatency(t,row);
+        const timed=trendSum(row.timed?.[0]);
+        const average=timed?trendNumber(Math.round(trendSum(row.duration_ms[0])/timed))+' ms':'—';
+        const endText=trendDate(t.to*1000)!==days[0]?'24:00':trendClock(t.to);
+        const legend=names.map((name,i)=>`<button data-trend-line="${i}" aria-pressed="${v.visible[i]}" style="--line-color:${trendColors[i]}">
+          <i></i>${name} · ${days[i].slice(5)} <b>${trendNumber(values[i])}</b></button>`).join('');
         const total=trendSum(t.all.counts[0]);
         const ids=[...new Set([...Object.keys(t.names),...Object.keys(t.pools),''])];
         const ranking=ids.map(id=>{
@@ -432,10 +466,10 @@
         const estimate=t.all.estimated.some(Boolean);
         const range=`${trendClock(t.from)}–${endText}`;
         return `<div class="trend-key">${legend}</div>
-          <div class="trend-note">${range} · 北京时间 · 每 ${t.step/60} 分钟请求数 · 活跃 Key ${counts[0]?row.active:'—'} · 峰值 ${trendNumber(counts[0]?Math.max(...counts[0]):null)}</div>
-          <div class="trend-plot" role="slider" tabindex="0" aria-label="按左右键查看各时段访问量" aria-valuemin="0" aria-valuemax="${n-1}" aria-valuenow="0">
-          ${grid}${axis}<svg viewBox="0 0 1000 196" preserveAspectRatio="none" aria-hidden="true">${paths}</svg>
-          <div class="trend-cursor" hidden></div><div class="trend-tip" hidden></div></div>
+          <div class="trend-note">${range} · 北京时间 · 每 ${t.step/60} 分钟请求数 · 活跃 Key ${counts[0]?row.active:'—'} · 分钟峰值 ${trendNumber(counts[0]?Math.max(...counts[0]):null)} · 时段平均耗时 ${average}（${timed||0} 笔）</div>
+          ${trendPlot(t,counts,'requests','每分钟请求数（次/分钟）')}
+          ${trendPlot(t,latency,'latency','平均响应耗时（毫秒）')}
+          <div class="trend-note">按请求开始时间归入每分钟，结束后计入。平均耗时含排队和流式输出，缺少耗时的记录不参与平均，空缺表示无有效样本。</div>
           <div class="trend-note">按请求发起时的用户主池统计，含成功、失败、拒绝和取消，跟随下方已应用的筛选。时间和主池仅影响趋势区。无记录表示当天无留存数据，部分清理过的日期可能不完整。${estimate?' <strong>部分旧记录按当前绑定估算。</strong>':''}</div>
           <details data-trend-rank ${v.rank?'open':''}><summary>各池访问量与活跃度 · ${days[0]} ${range}</summary>
           <div class="table-wrap"><table class="table"><thead><tr><th>主池</th><th>请求量</th><th>占比</th><th>较前一天</th><th>较上周同日</th><th>活跃 Key</th><th>次 / 活跃 Key</th><th>峰值 / ${t.step/60} 分钟</th><th>估算请求</th></tr></thead>
@@ -484,26 +518,37 @@
           if(v.visible[i] && v.visible.filter(Boolean).length===1)return;
           v.visible[i]=!v.visible[i];redraw();
         });
-        const plot=root.querySelector('.trend-plot'),tip=plot.querySelector('.trend-tip'),cursor=plot.querySelector('.trend-cursor');
-        const counts=trendCounts(t,trendSeries(t,v.pool)),n=Math.ceil((t.to-t.from)/t.step);
+        const row=trendSeries(t,v.pool),counts=trendCounts(t,row),latency=trendLatency(t,row),n=Math.ceil((t.to-t.from)/60);
+        const plots=Array.from(root.querySelectorAll('.trend-plot'));
         const show=j=>{
           j=Math.max(0,Math.min(n-1,j));
           const left=n===1?50:j*100/(n-1);
-          const start=t.from+j*t.step,end=Math.min(start+t.step,t.to);
-          tip.textContent=[trendClock(start)+' – '+(trendDate(start*1000)!==trendDate(end*1000)?'24:00':trendClock(end)),
-            ...counts.map((a,i)=>v.visible[i]?trendLabels[i]+'  '+trendNumber(a?.[j]):'').filter(Boolean)].join('\n');
-          plot.setAttribute('aria-valuenow',String(j));
-          plot.setAttribute('aria-valuetext',tip.textContent);
-          cursor.hidden=tip.hidden=false;
-          cursor.style.left=left+'%';
-          tip.style.left='clamp(0px, '+left+'% + 10px, 100% - 150px)';
+          const start=t.from+j*60,partial=t.to<start+60;
+          plots.forEach(plot=>{
+            const tip=plot.querySelector('.trend-tip'),cursor=plot.querySelector('.trend-cursor');
+            const duration=plot.dataset.metric==='latency';
+            const lines=counts.map((a,i)=>{
+              if(!v.visible[i])return '';
+              const ms=latency[i]?.[j];
+              const value=!a?'无记录':!duration?trendNumber(a[j])+' 次':ms==null?'无样本':trendNumber(Math.round(ms))+' ms · '+row.timed[i][j]+' 笔';
+              return trendLabels[i]+'  '+value;
+            });
+            tip.textContent=[trendClock(start)+(partial?'（未满一分钟）':''),...lines.filter(Boolean)].join('\n');
+            plot.setAttribute('aria-valuenow',String(j));
+            plot.setAttribute('aria-valuetext',tip.textContent);
+            cursor.hidden=tip.hidden=false;
+            cursor.style.left=left+'%';
+            tip.style.left='clamp(0px, '+left+'% + 10px, 100% - 198px)';
+          });
         };
+        plots.forEach(plot=>{
         plot.onpointermove=plot.onpointerdown=e=>{
           const box=plot.getBoundingClientRect();show(Math.round((e.clientX-box.left)*(n-1)/box.width));
         };
         plot.onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();show(Number(plot.getAttribute('aria-valuenow'))+(e.key==='ArrowLeft'?-1:1));}};
         plot.onfocus=()=>show(Number(plot.getAttribute('aria-valuenow')));
-        plot.onblur=plot.onpointerleave=()=>{tip.hidden=cursor.hidden=true;};
+        plot.onblur=plot.onpointerleave=()=>root.querySelectorAll('.trend-tip,.trend-cursor').forEach(el=>el.hidden=true);
+        });
       };
       const loadAudit = async (page,range=trendRange(trendView.date,trendView.start,trendView.end)) => {
         const selectedUser = String(state.filters.user_name || '').trim();
@@ -789,8 +834,8 @@
       const recentSuccess = () => {
         const count = state.recent[state.recentMinutes] || {succeeded:0,total:0};
         const options = [5,10,30,60].map(n=>'<option value="'+n+'"'+(state.recentMinutes===n?' selected':'')+'>近 '+n+' 分钟</option>').join('');
-        const values=[['筛选结果',state.pagination.total || 0],['成功请求',count.succeeded],['未成功',count.total-count.succeeded],['客户端成功率',count.total?(100*count.succeeded/count.total).toFixed(1)+'%':'—']];
-        return '<section class="cards">'+values.map(([label,value],i)=>'<div class="card"><div class="label">'+label+'</div><div class="value">'+value+'</div>'+(i===3?'<select aria-label="成功率统计窗口" data-success-window>'+options+'</select>':i?'<small>近 '+state.recentMinutes+' 分钟</small>':'<small>全部时段</small>')+'</div>').join('')+'</section>';
+        const values=[['累计请求量',state.pagination.total || 0],['今日请求量',state.trend?.today ?? 0],['成功请求',count.succeeded],['未成功',count.total-count.succeeded],['客户端成功率',count.total?(100*count.succeeded/count.total).toFixed(1)+'%':'—']];
+        return '<section class="cards audit-totals">'+values.map(([label,value],i)=>'<div class="card"><div class="label">'+label+'</div><div class="value">'+value+'</div>'+(i===4?'<select aria-label="成功率统计窗口" data-success-window>'+options+'</select>':i===1?'<small>北京时间</small>':i?'<small>近 '+state.recentMinutes+' 分钟</small>':'<small>全部时段</small>')+'</div>').join('')+'</section>';
       };
       const auditRow = record => {
         const id = Number(record.id);
