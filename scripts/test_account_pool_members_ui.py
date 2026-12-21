@@ -13,6 +13,9 @@ html = html.replace("      load();\n    })();", """
                  {poolId:'b',authId:'bob',enabled:true,priority:1}],
         bindings:[{apiKeyHash:'12345678',poolId:'a',crossPoolExempt:true}]};
       const callHost = async (method,path,body) => {
+        if (path.endsWith('/metadata')) return {items:['12345678','bbbbbbbb','cccccccc','dddddddd','eeeeeeee'].map((key,i)=>({
+          apiKeyHash:key.padEnd(64,'0'),userName:'Person'+i,departmentId:i===4?'':String(i%2+1),email:'p'+i+'@example.org'
+        }))};
         if (method === 'PUT') {
           if (window.fail) throw new Error('save failed');
           window.policy = body.policy;
@@ -23,7 +26,7 @@ html = html.replace("      load();\n    })();", """
       };
       state.tab='account-pools';
       state.loading=false;
-      apLoad();
+      loadKeyMetadata().then(apLoad);
     })();""")
 
 with sync_playwright() as browser_api:
@@ -79,6 +82,39 @@ with sync_playwright() as browser_api:
     assert page.evaluate("window.policy.members.map(m=>m.authId)") == ["removed-file","bob","carol","erin"]
     page.set_viewport_size({"width": 390, "height": 850})
     assert el("#member-editor").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+    assert not errors, errors
+    page.evaluate("window.policy.bindings.push({apiKeyHash:'b'.repeat(8).padEnd(64,'0'),poolId:'b',crossPoolExempt:true})")
+    el('[data-action="ap-reload"]').click()
+    assert '3' in el('[data-free-users]').inner_text()
+    el('[data-free-users]').click()
+    assert el('[data-ap-user]').count() == 3
+    assert el('[data-action="ap-clear-dept"]').is_disabled()
+    assert el('#user-editor').evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+    bulk = el('[data-action="ap-select-all-users"]')
+    bulk.click()
+    el('[data-ap-user-query]').fill('p4@')
+    assert el('[data-ap-user]:checked').count() == 1
+    el('[data-ap-select="b"]').click()
+    assert el('[data-ap-user]:checked').count() == 0
+    el('[data-ap-dept]').select_option('1')
+    assert el('[data-ap-user]').count() == 1
+    bulk.click()
+    bind = el('[data-action="ap-bind"]')
+    page.evaluate('window.fail=true')
+    bind.click()
+    assert el('[data-ap-user]:checked').count() == 1 and bind.is_enabled()
+    page.evaluate('window.fail=false')
+    before = page.evaluate('window.policy.bindings')
+    bind.click()
+    after = page.evaluate('window.policy.bindings')
+    assert after[:-1] == before and after[-1] == dict(apiKeyHash='c'*8+'0'*56,poolId='b')
+    assert el('[data-ap-user]').count() == 0 and '2' in el('[data-free-users]').inner_text()
+    el('[data-free-users]').click()
+    el('[data-user-filter="other"]').click()
+    bulk.click()
+    page.once('dialog', lambda dialog: dialog.dismiss())
+    bind.click()
+    assert page.evaluate('window.policy.bindings') == after
     assert not errors, errors
     browser.close()
 print("PASS: filtered selection, draft isolation, retry, preservation, removal and narrow layout")
