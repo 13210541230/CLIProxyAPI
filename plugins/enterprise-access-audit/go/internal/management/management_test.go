@@ -331,3 +331,47 @@ func contains(value, part string) bool {
 func strconvFormat(value int64) string {
 	return strconv.FormatInt(value, 10)
 }
+
+func TestAuditTrendIndependentOfPage(t *testing.T) {
+	h, m := newTestHandler(t)
+	start := time.Date(2026, 12, 20, 16, 0, 0, 0, time.UTC)
+	pool := "original"
+	if _, err := m.AccountPool().Apply([]byte(`{"version":1,"provider":"codex","pools":[{"id":"new","name":"New","enabled":true,"provider":"codex"}],"bindings":[{"apiKeyHash":"abcdef12","poolId":"new"}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	for i, outcome := range []string{"succeeded", "failed", "succeeded"} {
+		err := m.WithStore(context.Background(), func(s *store.Store) error {
+			var saved *string
+			if i == 0 {
+				saved = &pool
+			}
+			return s.InsertAudit(context.Background(), store.AuditRecord{PrimaryPoolID: saved, KeyHash: "abcdef12", CreatedAt: start.Add(time.Duration(i) * time.Minute), RequestID: strconv.Itoa(i + 1), Outcome: outcome, Model: "test"})
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	query := url.Values{"trend_from": {strconv.FormatInt(start.Unix(), 10)}, "trend_to": {strconv.FormatInt(start.Unix()+86400, 10)}, "page_size": {"1"}, "outcome": {"succeeded"}}
+	resp := h.listAudit(context.Background(), query)
+	var payload struct {
+		Trend struct {
+			All   struct{ Counts [][]int }
+			Pools map[string]struct {
+				Active    int
+				Estimated []int
+			}
+		}
+		Records []auditResponse
+	}
+	decodeResponse(t, resp, &payload)
+	if len(payload.Records) != 1 || len(payload.Trend.All.Counts) != 3 || payload.Trend.All.Counts[0][0] != 2 {
+		t.Fatalf("bad response: %s", resp.Body)
+	}
+	if payload.Trend.Pools["original"].Active != 1 || payload.Trend.Pools["new"].Active != 1 || payload.Trend.Pools["new"].Estimated[0] != 1 {
+		t.Fatalf("wrong pool attribution: %+v", payload.Trend.Pools)
+	}
+	query.Set("trend_to", strconv.FormatInt(start.Unix()+86401, 10))
+	if h.listAudit(context.Background(), query).StatusCode != 400 {
+		t.Fatal("accepted cross-day window")
+	}
+}

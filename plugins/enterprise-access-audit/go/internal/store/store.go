@@ -39,6 +39,7 @@ type SettingsPatch struct {
 
 // AuditRecord is the bounded text-only record schema reserved for T2/T3.
 type AuditRecord struct {
+	PrimaryPoolID         *string
 	Stages                map[string]int64 `json:"stages,omitempty"`
 	Limit                 *model.LimitAudit
 	ID                    int64
@@ -66,6 +67,7 @@ type AuditRecord struct {
 
 // AuditFilter contains normalized bounded filters for management queries.
 type AuditFilter struct {
+	Trend          *auditlog.TrendWindow
 	From           *time.Time
 	To             *time.Time
 	KeyHash        string
@@ -78,6 +80,7 @@ type AuditFilter struct {
 
 // AuditPage is a deterministic bounded page of audit records.
 type AuditPage struct {
+	Trend    *auditlog.Trend
 	Recent   map[int]auditlog.WindowCount
 	Records  []AuditRecord
 	Page     int

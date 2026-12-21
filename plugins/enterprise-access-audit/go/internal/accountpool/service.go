@@ -888,3 +888,14 @@ func jsonResponse(status int, payload any) managementResponse {
 	headers := http.Header{"Content-Type": []string{"application/json"}}
 	return managementResponse{StatusCode: status, Headers: headers, Body: body}
 }
+
+// PrimaryPoolID snapshots the caller's configured pool without cloning policy.
+func (s *Service) PrimaryPoolID(key string) *string {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	id, _ := BindingPool(s.policy, key)
+	return &id
+}

@@ -63,6 +63,28 @@
     #user-editor [aria-pressed=true]{color:var(--brand);background:var(--brand-soft);border-color:#aac7ff}
     #member-editor summary,#user-editor summary{cursor:pointer;padding:10px 0}
     #user-editor .ap-user-state{max-width:32vw;overflow:hidden;text-overflow:ellipsis}
+    .trend{min-width:0;margin-bottom:14px}
+    .trend-controls,.trend-key{display:flex;align-items:end;gap:10px;flex-wrap:wrap;margin:12px 0}
+    .trend-controls label{display:grid;gap:4px;color:var(--muted);font-size:12px;max-width:100%}
+    .trend-controls :is(input,select){border:1px solid var(--line);border-radius:8px;background:var(--panel,#fff);padding:6px 10px;height:36px;font-size:14px;color:var(--text);min-width:0;max-width:240px}
+    .trend-key button{font-size:13px;display:flex;align-items:center;gap:8px;padding:7px 12px}
+    .trend-key i{width:16px;height:3px;background:var(--line-color);border-radius:2px}
+    .trend-key b{font-size:17px;color:var(--line-color);font-variant-numeric:tabular-nums}
+    .trend-key [aria-pressed=false]{opacity:.55;text-decoration:line-through}
+    .trend-note{color:var(--muted);font-size:12px;line-height:1.8}
+    .trend-note strong{color:#ad5a08}
+    .trend-plot{height:196px;position:relative;margin:16px 22px 32px 55px;touch-action:pan-y}
+    .trend-plot svg{position:absolute;width:100%;height:100%;inset:0;overflow:visible;stroke-linejoin:round;stroke-linecap:round}
+    .trend-grid,.trend-tick,.trend-grid span,.trend-cursor,.trend-tip{position:absolute;font-size:12px;color:var(--muted)}
+    .trend-grid{width:100%;border-top:1px dashed var(--line)}
+    .trend-grid span{right:calc(100% + 8px);transform:translateY(-50%)}
+    .trend-tick{top:100%;transform:translateX(-50%)}
+    .trend-cursor{height:100%;border-left:1px solid #94a3b8}
+    .trend-tip{pointer-events:none;top:6px;background:#14233b;color:white;padding:9px 12px;white-space:pre-line;line-height:1.8;box-shadow:0 4px 16px #14233b29;border-radius:8px;width:150px;z-index:2}
+    .trend summary{cursor:pointer;color:var(--brand);margin:12px 0 4px}
+    .trend .table{min-width:870px}
+    .trend-plot:focus-visible{outline:2px solid var(--brand);outline-offset:4px}
+    @media(max-width:520px){.trend-controls label{width:calc(50% - 6px)}.trend-controls :is(select,input){width:100%}.trend-key button{padding:5px 7px;gap:4px}.trend-key b{font-size:14px}}
   </style>
 </head>
 <body>
@@ -341,11 +363,153 @@
           state.modelLoading = false;
         }
       };
-      const loadAudit = async (page) => {
+      const chinaTime = ms => new Date(ms + 28800000).toISOString();
+      const trendDate = ms => chinaTime(ms).slice(0,10);
+      const trendClock = seconds => chinaTime(seconds*1000).slice(11,16);
+      const trendView = {draft:null,date:'',start:'00:00',end:'',pool:null,visible:[true,true,true],expanded:true,rank:false};
+      const trendRange = (date,start,end) => {
+        const now = Date.now();
+        const day = Date.parse((date || trendDate(now))+'T00:00:00+08:00');
+        const at = time => day + (Number(time.slice(0,2))*60 + Number(time.slice(3)))*60000;
+        return {trend_from:Math.floor(at(start)/1000),trend_to:Math.min(Math.ceil(now/1000),(end?at(end):day+86400000)/1000)};
+      };
+      const trendSum = values => values?.reduce((a,b)=>a+b,0);
+      const trendNumber = n => n == null ? '无记录' : n.toLocaleString('zh-CN');
+      const trendDelta = (value,base) => {
+        if(value==null || base==null || !base) return '—';
+        const pct=(value-base)*100/base;
+        return (pct>0?'+':'')+pct.toFixed(1)+'%';
+      };
+      const trendPoolName = (t,id) => id === null ? '全部池' : !id ? '未绑定' :
+        Object.hasOwn(t.names,id) ? t.names[id] : id+'（历史池）';
+      const trendSeries = (t,id) => id===null ? t.all : Object.hasOwn(t.pools,id) ? t.pools[id] : {counts:[],estimated:[0,0,0],active:0};
+      const trendCounts = (t,row) => t.all.counts.map((total,i)=>total && (row.counts[i] || total.map(()=>0)));
+      const trendColors = ['#2563eb','#0d9488','#d97706'];
+      const trendLabels = ['所选日期','前一天','上周同日'];
+      const renderTrend = () => {
+        const v=trendView,t=state.trend;
+        const ids=t?[...new Set([...Object.keys(t.names),...Object.keys(t.pools),''])]:[];
+        if (!ids.includes(v.pool) && v.pool!==null) ids.push(v.pool);
+        const form=v.draft||v;
+        const options=[null,...ids].map(id=>'<option value="'+(id===null?'':escapeHTML('p:'+id))+'" '+(id===v.pool?'selected':'')+'>'+escapeHTML(trendPoolName(t||{names:{}},id))+'</option>').join('');
+        return `<section class="panel trend" data-trend>
+          <div class="panel-head"><h2>访问量趋势</h2><button class="small" data-trend-fold aria-expanded="${v.expanded}">${v.expanded?'收起':'展开'}</button></div>
+          ${v.expanded?`<form class="trend-controls">
+            <label>主池<select data-trend-pool>${options}</select></label>
+            <label>日期<input type="date" name="date" max="${trendDate(Date.now())}" value="${form.date||trendDate(Date.now())}" required></label>
+            <label>开始<input name="start" type="time" value="${form.start}" required></label>
+            <label>结束（留空至当日末）<input name="end" type="time" value="${form.end}"></label>
+            <button class="primary">查询趋势</button><button type="button" data-trend-today>今天</button>
+          </form><div class="trend-data">${t?trendChart(t):'<p class="muted">暂无匹配的审计数据</p>'}</div>`:''}</section>`;
+      };
+      const trendChart = t => {
+        const v=trendView, row=trendSeries(t,v.pool), counts=trendCounts(t,row);
+        const days=[0,1,7].map(d=>trendDate((t.from-d*86400)*1000));
+        const names=trendLabels.map((name,i)=>!i && days[0]===trendDate(Date.now())?'今天':i===1 && days[0]===trendDate(Date.now())?'昨天':name);
+        const n=Math.ceil((t.to-t.from)/t.step);
+        const values=counts.map(trendSum);
+        const peak=Math.max(0,...counts.flatMap((a,i)=>v.visible[i] && a?a:[]));
+        const unit=Math.pow(10,Math.floor(Math.log10(Math.max(1,peak/4))));
+        const top=Math.max(1,Math.ceil(peak/(unit*4)))*unit*4;
+        const x=j=>n===1?500:1000*j/(n-1);
+        const y=value=>188-184*value/top;
+        const endText=trendDate(t.to*1000)!==days[0]?'24:00':trendClock(t.to);
+        const legend=names.map((name,i)=>`<button data-trend-line="${i}" aria-pressed="${v.visible[i]}" style="--line-color:${trendColors[i]}">
+          <i></i>${name} · ${days[i].slice(5)} <b>${trendNumber(values[i])}</b></button>`).join('');
+        const paths=counts.map((a,i)=>!a||!v.visible[i]?'':n===1?`<circle cx="500" cy="${y(a[0])}" r="4" fill="${trendColors[i]}"/>`:`<polyline fill="none" stroke="${trendColors[i]}" stroke-width="${i?2:2.7}" vector-effect="non-scaling-stroke" stroke-dasharray="${['none','7 4','2 4'][i]}" points="${a.map((c,j)=>x(j)+','+y(c)).join(' ')}"/>`).reverse().join('');
+        const ticks=Math.min(n,window.innerWidth<520?3:5);
+        const grid=Array.from({length:5},(_,k)=>`<div class="trend-grid" style="top:${y(k*top/4)}px"><span>${trendNumber(k*top/4)}</span></div>`).join('');
+        const axis=Array.from({length:ticks},(_,k)=>{
+          const j=Math.round(k*(n-1)/Math.max(1,ticks-1));
+          return `<span class="trend-tick" style="left:${x(j)/10}%">${trendClock(t.from+j*t.step)}</span>`;
+        }).join('');
+        const total=trendSum(t.all.counts[0]);
+        const ids=[...new Set([...Object.keys(t.names),...Object.keys(t.pools),''])];
+        const ranking=ids.map(id=>{
+          const r=trendSeries(t,id), [a,previous,week]=trendCounts(t,r),sum=trendSum(a);
+          return {id,sum,previous:trendSum(previous),week:trendSum(week),active:r.active,peak:a?Math.max(...a):null};
+        }).sort((a,b)=>(b.sum||0)-(a.sum||0));
+        const estimate=t.all.estimated.some(Boolean);
+        const range=`${trendClock(t.from)}–${endText}`;
+        return `<div class="trend-key">${legend}</div>
+          <div class="trend-note">${range} · 北京时间 · 每 ${t.step/60} 分钟请求数 · 活跃 Key ${counts[0]?row.active:'—'} · 峰值 ${trendNumber(counts[0]?Math.max(...counts[0]):null)}</div>
+          <div class="trend-plot" role="slider" tabindex="0" aria-label="按左右键查看各时段访问量" aria-valuemin="0" aria-valuemax="${n-1}" aria-valuenow="0">
+          ${grid}${axis}<svg viewBox="0 0 1000 196" preserveAspectRatio="none" aria-hidden="true">${paths}</svg>
+          <div class="trend-cursor" hidden></div><div class="trend-tip" hidden></div></div>
+          <div class="trend-note">按请求发起时的用户主池统计，含成功、失败、拒绝和取消，跟随下方已应用的筛选。时间和主池仅影响趋势区。无记录表示当天无留存数据，部分清理过的日期可能不完整。${estimate?' <strong>部分旧记录按当前绑定估算。</strong>':''}</div>
+          <details data-trend-rank ${v.rank?'open':''}><summary>各池访问量与活跃度 · ${days[0]} ${range}</summary>
+          <div class="table-wrap"><table class="table"><thead><tr><th>主池</th><th>请求量</th><th>占比</th><th>较前一天</th><th>较上周同日</th><th>活跃 Key</th><th>次 / 活跃 Key</th><th>峰值 / ${t.step/60} 分钟</th><th>估算请求</th></tr></thead>
+          <tbody>${ranking.map(r=>`<tr><td><button class="small" data-trend-id="${escapeHTML(r.id)}">${escapeHTML(trendPoolName(t,r.id))}</button></td>
+          <td>${trendNumber(r.sum)}</td><td>${total?(100*r.sum/total).toFixed(1)+'%':'—'}</td><td>${trendDelta(r.sum,r.previous)}</td><td>${trendDelta(r.sum,r.week)}</td><td>${r.active}</td><td>${r.active?(r.sum/r.active).toFixed(1):'—'}</td><td>${trendNumber(r.peak)}</td><td>${trendSeries(t,r.id).estimated[0]}</td></tr>`).join('')}</tbody></table></div>
+          <div class="trend-note">缺少同期数据或基数为零时不计算变化率。每个池内按 Key 去重。同一用户可能持有多个 Key，不能直接换算成人数。点击池名查看同期曲线。</div></details>`;
+      };
+      const bindTrend = () => {
+        const root=$('[data-trend]');
+        if(!root) return;
+        const v=trendView,t=state.trend;
+        const redraw=()=>{root.outerHTML=renderTrend();bindTrend();};
+        root.querySelector('[data-trend-fold]').onclick=()=>{v.expanded=!v.expanded;redraw();};
+        if(!v.expanded) return;
+        const form=root.querySelector('form');
+        const query=async(date,start,end)=>{
+          const range=trendRange(date,start,end);
+          if(!(range.trend_to>range.trend_from)) return showToast('请选择有效时段，开始时间应早于结束时间和当前时间');
+          if(auditRefreshBusy) return showToast('正在刷新审计记录，请稍后重试');
+          auditRefreshBusy=true;
+          try {
+            const result=await loadAudit(state.pagination.page,range);
+            Object.assign(v,{date,start,end,draft:null});
+            applyAudit(result);
+            render();
+          } catch(error){ showToast(error.message||'趋势加载失败'); }
+          finally {auditRefreshBusy=false;}
+        };
+        form.oninput=event=>{
+          if (!event.target.name) return;
+          const {date,start,end}=form.elements;
+          v.draft={date:date.value,start:start.value,end:end.value};
+        };
+        form.onsubmit=event=>{
+          event.preventDefault();
+          const {date,start,end}=form.elements;
+          query(date.value,start.value,end.value);
+        };
+        root.querySelector('[data-trend-today]').onclick=()=>query('','00:00','');
+        root.querySelector('[data-trend-pool]').onchange=event=>{v.pool=event.target.value?event.target.value.slice(2):null;redraw();};
+        if(!t)return;
+        root.querySelector('[data-trend-rank]').ontoggle=event=>{if(root.isConnected)v.rank=event.target.open;};
+        root.querySelectorAll('[data-trend-id]').forEach(b=>b.onclick=()=>{v.pool=b.dataset.trendId;redraw();$('[data-trend]').scrollIntoView({block:'start'});});
+        root.querySelectorAll('[data-trend-line]').forEach(b=>b.onclick=()=>{
+          const i=Number(b.dataset.trendLine);
+          if(v.visible[i] && v.visible.filter(Boolean).length===1)return;
+          v.visible[i]=!v.visible[i];redraw();
+        });
+        const plot=root.querySelector('.trend-plot'),tip=plot.querySelector('.trend-tip'),cursor=plot.querySelector('.trend-cursor');
+        const counts=trendCounts(t,trendSeries(t,v.pool)),n=Math.ceil((t.to-t.from)/t.step);
+        const show=j=>{
+          j=Math.max(0,Math.min(n-1,j));
+          const left=n===1?50:j*100/(n-1);
+          const start=t.from+j*t.step,end=Math.min(start+t.step,t.to);
+          tip.textContent=[trendClock(start)+' – '+(trendDate(start*1000)!==trendDate(end*1000)?'24:00':trendClock(end)),
+            ...counts.map((a,i)=>v.visible[i]?trendLabels[i]+'  '+trendNumber(a?.[j]):'').filter(Boolean)].join('\n');
+          plot.setAttribute('aria-valuenow',String(j));
+          plot.setAttribute('aria-valuetext',tip.textContent);
+          cursor.hidden=tip.hidden=false;
+          cursor.style.left=left+'%';
+          tip.style.left='clamp(0px, '+left+'% + 10px, 100% - 150px)';
+        };
+        plot.onpointermove=plot.onpointerdown=e=>{
+          const box=plot.getBoundingClientRect();show(Math.round((e.clientX-box.left)*(n-1)/box.width));
+        };
+        plot.onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();show(Number(plot.getAttribute('aria-valuenow'))+(e.key==='ArrowLeft'?-1:1));}};
+        plot.onfocus=()=>show(Number(plot.getAttribute('aria-valuenow')));
+        plot.onblur=plot.onpointerleave=()=>{tip.hidden=cursor.hidden=true;};
+      };
+      const loadAudit = async (page,range=trendRange(trendView.date,trendView.start,trendView.end)) => {
         const selectedUser = String(state.filters.user_name || '').trim();
         const selectedKeyHash = normalizeKeyHash(state.filters.key_hash);
         const selectedDepartmentId = String(state.filters.department_id || '').trim();
-        const values = Object.assign({}, state.filters, {page:page || 1, page_size:state.pagination.page_size || 25});
+        const values = Object.assign({}, state.filters, range, {page:page || 1, page_size:state.pagination.page_size || 25});
         delete values.user_name;
         delete values.department_id;
         const hashFilters = [];
@@ -364,13 +528,13 @@
         state.auditUserPickerOpen = false;
         return refreshAudit(1);
       };
-      const applyAudit = (payload) => { state.recent = (payload && payload.recent) || {}; state.records = Array.isArray(payload && payload.records) ? payload.records : []; state.pagination = (payload && payload.pagination) || {page:1,page_size:25,total:0,has_next:false}; };
+      const applyAudit = (payload) => { state.trend=payload?.trend; state.recent = (payload && payload.recent) || {}; state.records = Array.isArray(payload && payload.records) ? payload.records : []; state.pagination = (payload && payload.pagination) || {page:1,page_size:25,total:0,has_next:false}; };
       const refreshAudit = async (page) => { if (auditRefreshBusy) return; auditRefreshBusy = true; try { applyAudit(await loadAudit(page || state.pagination.page || 1)); state.detail = null; render(); } catch (error) { showToast(error.message || '审计记录加载失败'); } finally { auditRefreshBusy = false; } };
       const isFormControlFocused = () => {
         const active = document.activeElement;
         return active instanceof Element && active.matches('input:not([type="checkbox"]):not([type="radio"]), select, textarea');
       };
-      const refreshLatestAudit = async () => { if (auditRefreshBusy || state.tab!=='audit' || state.detail || isFormControlFocused() || state.loading || document.visibilityState === 'hidden') return; auditRefreshBusy = true; try { applyAudit(await loadAudit(state.pagination.page || 1)); if (state.tab === 'audit' && !state.detail && !isFormControlFocused()) render(); } catch (_) {} finally { auditRefreshBusy = false; } };
+      const refreshLatestAudit = async () => { if ($('.trend-plot:hover') || $('.trend-plot:focus') || auditRefreshBusy || state.tab!=='audit' || state.detail || isFormControlFocused() || state.loading || document.visibilityState === 'hidden') return; auditRefreshBusy = true; try { applyAudit(await loadAudit(state.pagination.page || 1)); if (state.tab === 'audit' && !state.detail && !isFormControlFocused()) render(); } catch (_) {} finally { auditRefreshBusy = false; } };
       const startAutoRefresh = () => { if (refreshTimer) return; refreshTimer = window.setInterval(() => { void refreshLatestAudit(); }, 10000); };
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') void refreshLatestAudit(); });
       const refreshPolicies = async () => { try { const payload = await callHost('GET', API + '/policies'); state.policies = Array.isArray(payload && payload.policies) ? payload.policies : []; await loadKeyMetadata(); await loadSupportedModels(); render(); } catch (error) { showToast(error.message || '策略加载失败'); } };
@@ -487,7 +651,7 @@
         const enabledPolicies = state.policies.filter((item) => item.audit_enabled !== false).length;
         const deniedPolicies = state.policies.filter((item) => item.denied_models && item.denied_models.length).length;
         const overview = state.tab === 'audit' ? recentSuccess() : state.tab === 'account-pools' ? '<section class="cards ap-summary">' + renderPoolCards() + '</section>' : state.tab === 'account-status' ? '<section class="cards ap-summary">' + renderStatusCards() + '</section>' : state.tab === 'basispoints' ? '<section class="cards ap-summary"><div class="card"><div class="label">可配置认证</div><div class="value">' + escapeHTML((state.bps.files || []).length) + '</div></div><div class="card"><div class="label">BPS 账号</div><div class="value">' + escapeHTML((state.bps.files || []).filter((file) => file.basispoints_enabled).length) + '</div></div><div class="card"><div class="label">正常端点</div><div class="value">' + escapeHTML((state.bps.files || []).filter((file) => !file.basispoints_enabled).length) + '</div></div><div class="card"><div class="label">说明</div><div class="value" style="font-size:16px">按账号生效</div></div></section>' : '<section class="cards"><div class="card"><div class="label">审计记录</div><div class="value">' + escapeHTML(state.pagination.total || 0) + '</div></div><div class="card"><div class="label">策略数量</div><div class="value">' + escapeHTML(state.policies.length) + '</div></div><div class="card"><div class="label">审计开启</div><div class="value">' + escapeHTML(enabledPolicies) + '</div></div><div class="card"><div class="label">含禁止模型</div><div class="value">' + escapeHTML(deniedPolicies) + '</div></div></section>';
-        $('#app').innerHTML = '<div class="shell"><header class="hero"><div><div class="eyebrow">ACCESS AUDIT</div><h1>企业访问审计</h1></div><div class="actions"><button class="small" data-action="reload">刷新</button></div></header><nav class="tabs"><button class="tab ' + (state.tab === 'audit' ? 'active' : '') + '" data-tab="audit">审计记录</button><button class="tab ' + (state.tab === 'policies' ? 'active' : '') + '" data-tab="policies">访问策略</button><button class="tab ' + (state.tab === 'settings' ? 'active' : '') + '" data-tab="settings">插件设置</button><button class="tab ' + (state.tab === 'account-status' ? 'active' : '') + '" data-tab="account-status">账号状态</button><button class="tab ' + (state.tab === 'account-pools' ? 'active' : '') + '" data-tab="account-pools">账号池</button><button class="tab ' + (state.tab === 'basispoints' ? 'active' : '') + '" data-tab="basispoints">账号端点</button></nav>' + overview + (['audit','account-status','account-pools'].includes(state.tab)?'<section class="traffic" data-traffic>'+traffic()+'</section>':'') + (state.tab === 'audit' ? renderAudit() : state.tab === 'policies' ? renderPolicies() : state.tab === 'account-pools' ? renderAccountPools() : state.tab === 'account-status' ? renderAccountStatus() : state.tab === 'basispoints' ? renderBasispoints() : renderSettings()) + (state.policyEditor ? renderPolicyEditor() : '') + '</div>';
+        $('#app').innerHTML = '<div class="shell"><header class="hero"><div><div class="eyebrow">ACCESS AUDIT</div><h1>企业访问审计</h1></div><div class="actions"><button class="small" data-action="reload">刷新</button></div></header><nav class="tabs"><button class="tab ' + (state.tab === 'audit' ? 'active' : '') + '" data-tab="audit">审计记录</button><button class="tab ' + (state.tab === 'policies' ? 'active' : '') + '" data-tab="policies">访问策略</button><button class="tab ' + (state.tab === 'settings' ? 'active' : '') + '" data-tab="settings">插件设置</button><button class="tab ' + (state.tab === 'account-status' ? 'active' : '') + '" data-tab="account-status">账号状态</button><button class="tab ' + (state.tab === 'account-pools' ? 'active' : '') + '" data-tab="account-pools">账号池</button><button class="tab ' + (state.tab === 'basispoints' ? 'active' : '') + '" data-tab="basispoints">账号端点</button></nav>' + overview + (['audit','account-status','account-pools'].includes(state.tab)?'<section class="traffic" data-traffic>'+traffic()+'</section>':'') + (state.tab === 'audit' ? renderTrend()+renderAudit() : state.tab === 'policies' ? renderPolicies() : state.tab === 'account-pools' ? renderAccountPools() : state.tab === 'account-status' ? renderAccountStatus() : state.tab === 'basispoints' ? renderBasispoints() : renderSettings()) + (state.policyEditor ? renderPolicyEditor() : '') + '</div>';
         bindEvents();
         enhanceTables();
         const dialog=$('.record-dialog');
@@ -507,6 +671,7 @@
         return cell.dataset.value || cell.textContent.trim();
       };
       const enhanceTables = () => document.querySelectorAll('table').forEach((table,i) => {
+        if (table.closest('[data-trend]')) return;
         const key = state.tab + ':' + i;
         const view = tableViews.get(key) || {q:'',status:table.matches('.ap-live-table')?'enabled':'',index:-1,dir:1};
         tableViews.set(key,view);
@@ -725,6 +890,7 @@
       const toggleGroup = (group, checked) => { if (checked) state.selectedGroups.add(group.id); else state.selectedGroups.delete(group.id); render(); };
       const toggleAllGroups = (checked) => { filteredPolicyGroups().forEach((group) => checked ? state.selectedGroups.add(group.id) : state.selectedGroups.delete(group.id)); render(); };
       const bindEvents = () => {
+        bindTrend();
         bindAffinity();
         document.querySelectorAll('.audit-query input').forEach(input=>input.onkeydown=event=>{
           if(event.key==='Enter' && !event.isComposing) applyAuditFilters();

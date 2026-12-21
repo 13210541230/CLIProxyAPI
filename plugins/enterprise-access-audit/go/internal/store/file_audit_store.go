@@ -168,11 +168,11 @@ func (s *Store) ListAudit(ctx context.Context, filter AuditFilter, page, pageSiz
 	if s.audit == nil {
 		return AuditPage{}, fmt.Errorf("JSONL audit log is unavailable")
 	}
-	result, err := s.audit.List(ctx, auditlog.Filter{From: filter.From, To: filter.To, KeyHash: filter.KeyHash, KeyHashes: filter.KeyHashes, Model: filter.Model, SourceFormat: filter.SourceFormat, Outcome: filter.Outcome, SecuritySignal: filter.SecuritySignal}, page, pageSize)
+	result, err := s.audit.List(ctx, auditlog.Filter{Trend: filter.Trend, From: filter.From, To: filter.To, KeyHash: filter.KeyHash, KeyHashes: filter.KeyHashes, Model: filter.Model, SourceFormat: filter.SourceFormat, Outcome: filter.Outcome, SecuritySignal: filter.SecuritySignal}, page, pageSize)
 	if err != nil {
 		return AuditPage{}, err
 	}
-	pageResult := AuditPage{Recent: result.Recent, Records: make([]AuditRecord, 0, len(result.Records)), Page: result.Page, PageSize: result.PageSize, Total: result.Total, HasNext: result.HasNext}
+	pageResult := AuditPage{Trend: result.Trend, Recent: result.Recent, Records: make([]AuditRecord, 0, len(result.Records)), Page: result.Page, PageSize: result.PageSize, Total: result.Total, HasNext: result.HasNext}
 	for _, record := range result.Records {
 		pageResult.Records = append(pageResult.Records, fromAuditLogRecord(record))
 	}
@@ -223,9 +223,9 @@ func (s *Store) DeleteAllAudits(ctx context.Context) (int64, error) {
 }
 
 func toAuditLogRecord(record AuditRecord) auditlog.Record {
-	return auditlog.Record{TextFromHistory: record.TextFromHistory, Stages: record.Stages, Limit: record.Limit, ID: record.ID, KeyHash: record.KeyHash, CreatedAt: record.CreatedAt, Model: record.Model, SourceFormat: record.SourceFormat, RequestID: record.RequestID, Outcome: record.Outcome, StatusCode: record.StatusCode, ErrorCode: record.ErrorCode, ErrorType: record.ErrorType, ErrorSummary: record.ErrorSummary, UpstreamAccounts: record.UpstreamAccounts, RetryAt: record.RetryAt, RetryAfterSeconds: record.RetryAfterSeconds, Text: record.Text, TextAvailable: record.TextAvailable, TextUnavailableReason: record.TextUnavailableReason, TextTruncated: record.TextTruncated, SecuritySignal: record.SecuritySignal, SecurityMessage: record.SecurityMessage}
+	return auditlog.Record{PrimaryPoolID: record.PrimaryPoolID, TextFromHistory: record.TextFromHistory, Stages: record.Stages, Limit: record.Limit, ID: record.ID, KeyHash: record.KeyHash, CreatedAt: record.CreatedAt, Model: record.Model, SourceFormat: record.SourceFormat, RequestID: record.RequestID, Outcome: record.Outcome, StatusCode: record.StatusCode, ErrorCode: record.ErrorCode, ErrorType: record.ErrorType, ErrorSummary: record.ErrorSummary, UpstreamAccounts: record.UpstreamAccounts, RetryAt: record.RetryAt, RetryAfterSeconds: record.RetryAfterSeconds, Text: record.Text, TextAvailable: record.TextAvailable, TextUnavailableReason: record.TextUnavailableReason, TextTruncated: record.TextTruncated, SecuritySignal: record.SecuritySignal, SecurityMessage: record.SecurityMessage}
 }
 
 func fromAuditLogRecord(record auditlog.Record) AuditRecord {
-	return AuditRecord{TextFromHistory: record.TextFromHistory, Stages: record.Stages, Limit: record.Limit, ID: record.ID, KeyHash: record.KeyHash, CreatedAt: record.CreatedAt, Model: record.Model, SourceFormat: record.SourceFormat, RequestID: record.RequestID, Outcome: record.Outcome, StatusCode: record.StatusCode, ErrorCode: record.ErrorCode, ErrorType: record.ErrorType, ErrorSummary: record.ErrorSummary, UpstreamAccounts: record.UpstreamAccounts, RetryAt: record.RetryAt, RetryAfterSeconds: record.RetryAfterSeconds, Text: record.Text, TextAvailable: record.TextAvailable, TextUnavailableReason: record.TextUnavailableReason, TextTruncated: record.TextTruncated, SecuritySignal: record.SecuritySignal, SecurityMessage: record.SecurityMessage}
+	return AuditRecord{PrimaryPoolID: record.PrimaryPoolID, TextFromHistory: record.TextFromHistory, Stages: record.Stages, Limit: record.Limit, ID: record.ID, KeyHash: record.KeyHash, CreatedAt: record.CreatedAt, Model: record.Model, SourceFormat: record.SourceFormat, RequestID: record.RequestID, Outcome: record.Outcome, StatusCode: record.StatusCode, ErrorCode: record.ErrorCode, ErrorType: record.ErrorType, ErrorSummary: record.ErrorSummary, UpstreamAccounts: record.UpstreamAccounts, RetryAt: record.RetryAt, RetryAfterSeconds: record.RetryAfterSeconds, Text: record.Text, TextAvailable: record.TextAvailable, TextUnavailableReason: record.TextUnavailableReason, TextTruncated: record.TextTruncated, SecuritySignal: record.SecuritySignal, SecurityMessage: record.SecurityMessage}
 }

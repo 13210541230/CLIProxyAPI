@@ -115,6 +115,7 @@ func (h *Handler) Intercept(ctx context.Context, req Request) (Response, error) 
 			text.TextUnavailableReason = "malformed_json"
 		}
 	}
+	poolID := h.state.AccountPool().PrimaryPoolID(keyHash)
 	modelName := firstModel(req.Model, req.RequestedModel)
 	var denied bool
 	var limit model.Limit
@@ -143,6 +144,7 @@ func (h *Handler) Intercept(ctx context.Context, req Request) (Response, error) 
 			return nil
 		}
 		record := store.AuditRecord{
+			PrimaryPoolID:         poolID,
 			KeyHash:               keyHash,
 			Model:                 modelName,
 			SourceFormat:          req.SourceFormat,
@@ -209,6 +211,7 @@ func (h *Handler) Complete(ctx context.Context, completion Completion) error {
 			securitySignal = cyberpolicy.UpstreamCyberPolicyCode
 		}
 	}
+	poolID := h.state.AccountPool().PrimaryPoolID(keyHash)
 	errorCode, errorType, errorSummary := safeCompletionErrorDetails(completion)
 	if limit != nil && strings.HasPrefix(limit.Decision, "client_key_") {
 		errorCode = limit.Decision
@@ -230,7 +233,8 @@ func (h *Handler) Complete(ctx context.Context, completion Completion) error {
 			return fmt.Errorf("load policy for completion: %w", errPolicy)
 		}
 		return active.FinalizeAudit(ctx, store.AuditRecord{
-			Stages: completion.Stages, Limit: limit,
+			PrimaryPoolID: poolID,
+			Stages:        completion.Stages, Limit: limit,
 			KeyHash:      keyHash,
 			Model:        firstModel(completion.Model, completion.RequestedModel),
 			SourceFormat: completion.SourceFormat,

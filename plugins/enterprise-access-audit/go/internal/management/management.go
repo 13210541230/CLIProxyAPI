@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/plugins/enterprise-access-audit/go/internal/accountpool"
+	"github.com/router-for-me/CLIProxyAPI/v8/plugins/enterprise-access-audit/go/internal/auditlog"
 	"github.com/router-for-me/CLIProxyAPI/v8/plugins/enterprise-access-audit/go/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/plugins/enterprise-access-audit/go/internal/model"
 	"github.com/router-for-me/CLIProxyAPI/v8/plugins/enterprise-access-audit/go/internal/state"
@@ -379,6 +380,22 @@ func (h *Handler) listAudit(ctx context.Context, query url.Values) ManagementRes
 	if errFilter != nil {
 		return errorResponse(http.StatusBadRequest, "invalid_input", errFilter.Error())
 	}
+	if window := filter.Trend; window != nil {
+		window.Bindings = make(map[string]string)
+		window.Names = make(map[string]string)
+		if svc := h.state.AccountPool(); svc != nil {
+			policy := svc.Policy()
+			for _, pool := range policy.Pools {
+				window.Names[pool.ID] = pool.Name
+			}
+			for _, binding := range policy.Bindings {
+				hash := binding.APIKeyHash
+				if len(hash) >= model.KeyHashLength {
+					window.Bindings[hash[:model.KeyHashLength]] = binding.PoolID
+				}
+			}
+		}
+	}
 	var result store.AuditPage
 	errStore := h.state.WithStore(ctx, func(active *store.Store) error {
 		var err error
@@ -400,11 +417,15 @@ func (h *Handler) listAudit(ctx context.Context, query url.Values) ManagementRes
 	for _, record := range result.Records {
 		rows = append(rows, auditJSON(record, settings))
 	}
-	return jsonResponse(http.StatusOK, map[string]any{
+	payload := map[string]any{
 		"recent":     result.Recent,
 		"records":    rows,
 		"pagination": map[string]any{"page": result.Page, "page_size": result.PageSize, "total": result.Total, "has_next": result.HasNext},
-	})
+	}
+	if result.Trend != nil {
+		payload["trend"] = result.Trend
+	}
+	return jsonResponse(http.StatusOK, payload)
 }
 
 func (h *Handler) auditDetail(ctx context.Context, query url.Values) ManagementResponse {
@@ -671,6 +692,14 @@ func parseIntField(raw json.RawMessage, name string) (int, error) {
 
 func parseAuditQuery(query url.Values) (store.AuditFilter, int, int, error) {
 	filter := store.AuditFilter{}
+	if query.Has("trend_from") || query.Has("trend_to") {
+		start, errStart := strconv.ParseInt(query.Get("trend_from"), 10, 64)
+		end, errEnd := strconv.ParseInt(query.Get("trend_to"), 10, 64)
+		if errStart != nil || errEnd != nil || start < 0 || end <= start || end > 253402300799 || (start+28800)/86400 != (end-1+28800)/86400 {
+			return filter, 0, 0, fmt.Errorf("trend must span a positive interval within one UTC+8 day")
+		}
+		filter.Trend = &auditlog.TrendWindow{From: time.Unix(start, 0), To: time.Unix(end, 0)}
+	}
 	if value := strings.TrimSpace(query.Get("from")); value != "" {
 		parsed, err := parseTime(value)
 		if err != nil {

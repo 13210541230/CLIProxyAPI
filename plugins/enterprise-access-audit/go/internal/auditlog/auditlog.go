@@ -26,6 +26,7 @@ const auditDateLayout = "20060102"
 
 // Record is one finalized or in-flight audit entry stored as JSONL.
 type Record struct {
+	PrimaryPoolID         *string           `json:"primary_pool_id,omitempty"`
 	Stages                map[string]int64  `json:"stages,omitempty"`
 	Limit                 *model.LimitAudit `json:"client_limit,omitempty"`
 	ID                    int64             `json:"id"`
@@ -52,6 +53,7 @@ type Record struct {
 }
 
 type Filter struct {
+	Trend          *TrendWindow
 	From           *time.Time
 	To             *time.Time
 	KeyHash        string
@@ -97,6 +99,7 @@ func recentOutcomes(records []Record, now time.Time) map[int]WindowCount {
 }
 
 type Page struct {
+	Trend    *Trend
 	Recent   map[int]WindowCount
 	Records  []Record
 	Page     int
@@ -330,21 +333,22 @@ func (l *Log) List(ctx context.Context, filter Filter, page, pageSize int) (Page
 	if l.closed {
 		return Page{}, ErrClosed
 	}
-	all, err := l.filteredLocked(ctx, filter)
+	trend := newTrend(filter.Trend)
+	all, err := l.filteredLocked(ctx, filter, trend)
 	if err != nil {
 		return Page{}, err
 	}
 	recent := recentOutcomes(all, time.Now())
 	total := len(all)
 	if offset >= total {
-		return Page{Recent: recent, Records: []Record{}, Page: page, PageSize: pageSize, Total: total}, nil
+		return Page{Trend: trend, Recent: recent, Records: []Record{}, Page: page, PageSize: pageSize, Total: total}, nil
 	}
 	end := offset + pageSize
 	if end > total {
 		end = total
 	}
 	records := append([]Record(nil), all[offset:end]...)
-	return Page{Recent: recent, Records: records, Page: page, PageSize: pageSize, Total: total, HasNext: end < total}, nil
+	return Page{Trend: trend, Recent: recent, Records: records, Page: page, PageSize: pageSize, Total: total, HasNext: end < total}, nil
 }
 
 func (l *Log) Cleanup(ctx context.Context, cutoff time.Time) (int64, error) {
@@ -502,7 +506,7 @@ func (l *Log) appendLocked(record Record) error {
 	return nil
 }
 
-func (l *Log) filteredLocked(ctx context.Context, filter Filter) ([]Record, error) {
+func (l *Log) filteredLocked(ctx context.Context, filter Filter, trend *Trend) ([]Record, error) {
 	all := make([]Record, 0)
 	for _, path := range l.filePathsLocked() {
 		if err := ctx.Err(); err != nil {
@@ -513,7 +517,11 @@ func (l *Log) filteredLocked(ctx context.Context, filter Filter) ([]Record, erro
 			return nil, err
 		}
 		for _, record := range records {
-			if matches(record, filter) {
+			matched := matches(record, filter)
+			if trend != nil {
+				trend.observe(&record, matched)
+			}
+			if matched {
 				all = append(all, record)
 			}
 		}
@@ -665,6 +673,9 @@ func mergeDraft(current, next Record) Record {
 		}
 	}
 	next.UpstreamAccounts = accounts
+	if current.PrimaryPoolID != nil {
+		next.PrimaryPoolID = current.PrimaryPoolID
+	}
 	if current.TextAvailable && (!next.TextAvailable || next.TextFromHistory) {
 		next.TextFromHistory = current.TextFromHistory
 		next.Text = current.Text
@@ -685,6 +696,9 @@ func mergeFinal(draft, final Record) Record {
 	final.UpstreamAccounts = draft.UpstreamAccounts
 	final.ID = draft.ID
 	final.KeyHash = draft.KeyHash
+	if draft.PrimaryPoolID != nil {
+		final.PrimaryPoolID = draft.PrimaryPoolID
+	}
 	final.CreatedAt = draft.CreatedAt
 	final.Text = draft.Text
 	final.TextAvailable = draft.TextAvailable
