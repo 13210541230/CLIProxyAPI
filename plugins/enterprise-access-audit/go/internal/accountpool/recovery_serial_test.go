@@ -60,7 +60,7 @@ func TestRecoveryAccountUsesSerialAdmissionAfterReturningActive(t *testing.T) {
 }
 
 func TestPortablePoolAffinity(t *testing.T) {
-	for _, mode := range []string{"busy", "disabled", "quota", "retry", "stateful", "foreign", "full", "green", "global", "global-stateful"} {
+	for _, mode := range []string{"busy", "disabled", "quota", "retry", "stateful", "foreign", "full", "green", "global", "global-stateful", "retired", "retired-stateful", "retired-busy", "cooling-stateful"} {
 		t.Run(mode, func(t *testing.T) {
 			policy := mustPolicy(t, []Pool{{ID: "main", Name: "Main", Enabled: true}, {ID: "other", Name: "Other", Enabled: true}},
 				[]Member{{PoolID: "main", AuthID: "a", Enabled: true}, {PoolID: "main", AuthID: "b", Enabled: true}, {PoolID: "other", AuthID: "c", Enabled: true}},
@@ -85,6 +85,36 @@ func TestPortablePoolAffinity(t *testing.T) {
 			}
 			req.Candidates = append(req.Candidates, oauthCandidate("b", 0), oauthCandidate("c", 100))
 			switch mode {
+			case "retired", "retired-stateful", "retired-busy", "cooling-stateful":
+				req.Candidates = req.Candidates[1:]
+				active := map[string]any{"b": true, "c": true}
+				meta["pool_enabled_auths"] = active
+				meta["pool_portable"] = false
+				if mode == "cooling-stateful" {
+					active["a"] = true
+					if got := svc.Pick(req); got.HTTPStatus != 503 || got.AuthID != "" {
+						t.Fatalf("cooling misclassified: %+v", got)
+					}
+					return
+				}
+				if mode == "retired-stateful" {
+					if got := svc.Pick(req); got.HTTPStatus != 400 || got.Retryable || got.ErrorCode != "session_restart_required" || got.AuthID != "" {
+						t.Fatalf("unsafe continuation: %+v", got)
+					}
+				}
+				meta["pool_portable"] = true
+				if mode == "retired-busy" {
+					meta["pool_busy_accounts"] = map[string]any{"b": true}
+					if got := svc.Pick(req); len(got.QueueBusy) != 1 || got.QueueBusy[0] != "b" {
+						t.Fatalf("missing primary queue: %+v", got)
+					}
+					delete(meta, "pool_busy_accounts")
+				}
+				meta["pool_serial_until"] = map[string]any{"b": time.Now().Add(time.Minute).Format(time.RFC3339Nano)}
+				if got := svc.Pick(req); got.AuthID != "b" {
+					t.Fatalf("no primary rebind: %+v", got)
+				}
+				return
 			case "disabled", "quota", "foreign":
 				req.Candidates = req.Candidates[1:]
 				if mode == "quota" {

@@ -1195,10 +1195,22 @@ func (m *Manager) pickViaPluginScheduler(ctx context.Context, scheduler PluginSc
 	return selected, handledBuiltin, errBuiltin
 }
 
-// Check only the accounts identified by this policy rejection. Missing state,
-// mismatched models and unrelated admission failures have no reliable deadline.
+func requiresSessionRestart(err error) bool {
+	var rejection *Error
+	return errors.As(err, &rejection) && rejection.Code == "session_restart_required"
+}
+
+// Called under m.mu.RLock. Include enabled credentials even when the current
+// model, cooldown, pin or retry round excludes them from the candidate list.
 func (m *Manager) markFrozenPoolCandidates(ctx context.Context, opts cliproxyexecutor.Options, candidates []*Auth, model string, now time.Time) {
 	const key = "pool_frozen_accounts"
+	enabled := make(map[string]any)
+	for id, auth := range m.auths {
+		if auth != nil && !auth.Disabled && auth.Status != StatusDisabled && strings.EqualFold(auth.Provider, "codex") {
+			enabled[id] = true
+		}
+	}
+	opts.Metadata["pool_enabled_auths"] = enabled
 	delete(opts.Metadata, "pool_quota_accounts")
 	delete(opts.Metadata, key)
 	if opts.Metadata["pool_account_switch_allowed"] != true {
@@ -2209,7 +2221,17 @@ func (m *Manager) pickNextLegacy(ctx context.Context, provider, model string, op
 	}
 	canInspectUnavailableAffinity := hasAffinity && affinitySelector != nil && affinitySelector.rebindOnNever && pluginScheduler == nil
 	if len(candidates) == 0 && !canInspectUnavailableAffinity {
+		inspectSession := protected && opts.Metadata["pool_portable"] == false && len(tried) == 0
+		if inspectSession {
+			m.markFrozenPoolCandidates(ctx, opts, nil, model, time.Now())
+		}
 		m.mu.RUnlock()
+		if inspectSession {
+			_, _, err := m.pickViaPluginScheduler(ctx, pluginScheduler, provider, []string{provider}, model, opts, tried, nil)
+			if requiresSessionRestart(err) {
+				return nil, nil, err
+			}
+		}
 		return nil, nil, &Error{Code: "auth_not_found", Message: "no auth available"}
 	}
 	now := time.Now()
@@ -2228,7 +2250,7 @@ func (m *Manager) pickNextLegacy(ctx context.Context, provider, model string, op
 			if protected && !IsTerminalAuthError(errAvailable) {
 				_, _, scopedErr := m.pickViaPluginScheduler(ctx, pluginScheduler, provider, []string{provider}, model, opts, tried, nil)
 				var rejection *poolCooldownRejection
-				if errors.As(scopedErr, &rejection) {
+				if errors.As(scopedErr, &rejection) || requiresSessionRestart(scopedErr) {
 					return nil, nil, scopedErr
 				}
 			}
@@ -2650,7 +2672,17 @@ func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, m
 	}
 	canInspectUnavailableAffinity := hasAffinity && affinitySelector != nil && affinitySelector.rebindOnNever && pluginScheduler == nil
 	if len(candidates) == 0 && !canInspectUnavailableAffinity {
+		inspectSession := protected && opts.Metadata["pool_portable"] == false && len(tried) == 0
+		if inspectSession {
+			m.markFrozenPoolCandidates(ctx, opts, nil, model, time.Now())
+		}
 		m.mu.RUnlock()
+		if inspectSession {
+			_, _, err := m.pickViaPluginScheduler(ctx, pluginScheduler, "mixed", providers, model, opts, tried, nil)
+			if requiresSessionRestart(err) {
+				return nil, nil, "", err
+			}
+		}
 		return nil, nil, "", &Error{Code: "auth_not_found", Message: "no auth available"}
 	}
 	now := time.Now()
@@ -2669,7 +2701,7 @@ func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, m
 			if protected && !IsTerminalAuthError(errAvailable) {
 				_, _, scopedErr := m.pickViaPluginScheduler(ctx, pluginScheduler, "mixed", providers, model, opts, tried, nil)
 				var rejection *poolCooldownRejection
-				if errors.As(scopedErr, &rejection) {
+				if errors.As(scopedErr, &rejection) || requiresSessionRestart(scopedErr) {
 					return nil, nil, "", scopedErr
 				}
 			}

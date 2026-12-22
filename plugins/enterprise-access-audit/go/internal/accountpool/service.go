@@ -325,6 +325,11 @@ func (s *Service) Pick(request SchedulerPickRequest) SchedulerPickResponse {
 	return result
 }
 
+func restartSessionResponse() *SchedulerPickResponse {
+	resp := reject("session_restart_required", http.StatusBadRequest, false, "原会话所用账号已停用、删除或移出账号池，无法继续使用原上下文。请新建会话并重新发送任务。")
+	return &resp
+}
+
 // pickOAuthLayer applies pool semantics to OAuth candidates: disabled or
 // unconfigured pools fall back to global selection so a stale exclusive
 // registration keeps serving requests instead of failing closed.
@@ -350,6 +355,9 @@ func (s *Service) pickOAuthLayer(request SchedulerPickRequest, candidates []sche
 		scoped = withSessionNamespace(scoped, namespace)
 		_, classified := scoped.Options.Metadata["pool_portable"].(bool)
 		authID, decline := s.engine.pick(scoped, classified, nil)
+		if decline == "session_restart_required" {
+			return restartSessionResponse()
+		}
 		if authID != "" {
 			resp := selected(authID)
 			return &resp
@@ -450,6 +458,9 @@ func (s *Service) pickOAuthLayer(request SchedulerPickRequest, candidates []sche
 	// The engine revalidates membership and any permitted same-pool move
 	// under the reservation lock.
 	authID, decline, scope := s.engine.pickPool(scoped, primary, binding.CrossPoolExempt, poolID, memberPools)
+	if decline == "session_restart_required" {
+		return restartSessionResponse(), true
+	}
 	if authID != "" {
 		resp := selected(authID)
 		for id := range primary {

@@ -488,7 +488,11 @@ func (e *Engine) pick(request schedulerPickRequest, strict bool, selection *pool
 	// binding. A missing credential cannot drain, so it needs no busy grace.
 	busy, _ := request.Options.Metadata["pool_busy_accounts"].(map[string]any)
 	_, eligible := seen[bound.AuthID]
-	moved := selection != nil && selection.needsRebind(bound)
+	// The host snapshot includes busy, cooling and model-ineligible accounts.
+	// Only a disabled/deleted account or a membership change invalidates affinity.
+	enabled, snapshot := request.Options.Metadata["pool_enabled_auths"].(map[string]any)
+	retired := classified && snapshot && bound.AuthID != "" && !eligible && enabled[bound.AuthID] != true
+	moved := retired || selection != nil && selection.needsRebind(bound)
 	unavailable := !eligible || retrySource != "" && bound.AuthID == retrySource || frozen[bound.AuthID] == true
 	policy := request.affinity
 	if policy.Mode == "" {
@@ -520,66 +524,66 @@ func (e *Engine) pick(request schedulerPickRequest, strict bool, selection *pool
 		}
 		loads = spare
 	}
-	if strict && classified && !portable && moved && bound.AuthID != "" {
-		e.mu.Unlock()
-		return "", "account_pool_unavailable"
+	if strict && moved && bound.AuthID != "" {
+		if classified && !portable {
+			e.mu.Unlock()
+			return "", "session_restart_required"
+		}
+		// Reserve a replacement in the primary pool before overwriting affinity.
+		if selection != nil {
+			selection.borrow = false
+		}
 	}
-	if sessionKey != "" && !migrate {
+	if sessionKey != "" && !migrate && !(strict && moved) {
 		if binding, ok := e.sessions[sessionKey]; ok && binding.AuthID != "" {
-			if strict && selection != nil && selection.needsRebind(binding) {
-				// Keep the stale affinity until a primary pick succeeds, so a
-				// retry cannot become a new session and borrow from the old pool.
-				selection.borrow = false
-			} else {
-				// The request just proved the session is alive: refresh the idle
-				// clock before any decline so an active session never expires.
-				binding.LastSeen = now
-				if strict && selection != nil {
-					binding.PoolID = selection.poolID
-					if _, primary := selection.primary[binding.AuthID]; primary {
-						binding.Borrowed = false
-						binding.MemberPoolIDs = nil
-					}
+			// The request just proved the session is alive: refresh the idle
+			// clock before any decline so an active session never expires.
+			binding.LastSeen = now
+			if strict && selection != nil {
+				binding.PoolID = selection.poolID
+				if _, primary := selection.primary[binding.AuthID]; primary {
+					binding.Borrowed = false
+					binding.MemberPoolIDs = nil
 				}
-				e.rememberSessionLocked(sessionKey, binding)
-				if _, eligible := seen[binding.AuthID]; eligible {
-					streak := e.busyRejections[sessionKey]
-					saturated := streak >= e.maxBusy && e.saturatedLocked(binding.AuthID, now)
-					if strict {
-						// Persistent saturation under strict pool routing defers to
-						// the api-key provider; the binding itself is kept. Once the
-						// account drains, the session probes it again and a successful
-						// admission clears the streak.
-						if saturated {
-							e.mu.Unlock()
-							return "", "account_busy"
-						}
-						e.reserveLocked(binding.AuthID, reservationRequestID(request), now)
-						e.mu.Unlock()
-						return binding.AuthID, ""
-					}
-					if saturated {
-						// Lenient layers (api-key entries, unbound global OAuth) keep
-						// the original hysteresis: a persistent saturated streak
-						// releases the binding so the session reaches a free account.
-						e.deleteSessionLocked(sessionKey)
-						// Fall through to load-balanced rebind below.
-					} else {
-						e.reserveLocked(binding.AuthID, reservationRequestID(request), now)
-						e.mu.Unlock()
-						return binding.AuthID, ""
-					}
-				} else if strict {
-					// A temporarily ineligible bound account (for example, cooled
-					// for this model) still declines instead of hopping to a sibling.
-					if selection != nil {
-						selection.cooldownScope = []string{binding.AuthID}
-					}
-					e.mu.Unlock()
-					return "", "account_pool_unavailable"
-				}
-				// Lenient layers rebind silently when their account disappears.
 			}
+			e.rememberSessionLocked(sessionKey, binding)
+			if _, eligible := seen[binding.AuthID]; eligible {
+				streak := e.busyRejections[sessionKey]
+				saturated := streak >= e.maxBusy && e.saturatedLocked(binding.AuthID, now)
+				if strict {
+					// Persistent saturation under strict pool routing defers to
+					// the api-key provider; the binding itself is kept. Once the
+					// account drains, the session probes it again and a successful
+					// admission clears the streak.
+					if saturated {
+						e.mu.Unlock()
+						return "", "account_busy"
+					}
+					e.reserveLocked(binding.AuthID, reservationRequestID(request), now)
+					e.mu.Unlock()
+					return binding.AuthID, ""
+				}
+				if saturated {
+					// Lenient layers (api-key entries, unbound global OAuth) keep
+					// the original hysteresis: a persistent saturated streak
+					// releases the binding so the session reaches a free account.
+					e.deleteSessionLocked(sessionKey)
+					// Fall through to load-balanced rebind below.
+				} else {
+					e.reserveLocked(binding.AuthID, reservationRequestID(request), now)
+					e.mu.Unlock()
+					return binding.AuthID, ""
+				}
+			} else if strict {
+				// A temporarily ineligible bound account (for example, cooled
+				// for this model) still declines instead of hopping to a sibling.
+				if selection != nil {
+					selection.cooldownScope = []string{binding.AuthID}
+				}
+				e.mu.Unlock()
+				return "", "account_pool_unavailable"
+			}
+			// Lenient layers rebind silently when their account disappears.
 		}
 	}
 

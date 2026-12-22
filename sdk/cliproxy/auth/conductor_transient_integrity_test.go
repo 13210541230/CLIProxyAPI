@@ -1060,6 +1060,44 @@ func TestProtectedPoolCooldownResponse(t *testing.T) {
 	}
 }
 
+func TestDisabledPoolContinuationWithoutCandidates(t *testing.T) {
+	m := NewManager(nil, nil, nil)
+	m.RegisterExecutor(&mockCustomErrorExecutor{identifier: "codex"})
+	cfg := &config.Config{}
+	cfg.CodexAccountProtection = true
+	m.SetConfig(cfg)
+	ids := registerOverloadAuths(t, m, 1)
+	ctx := context.Background()
+	m.Remove(ctx, ids[0])
+	scheduler := &fakePluginScheduler{handled: true, pick: func(_ context.Context, req pluginapi.SchedulerPickRequest) (pluginapi.SchedulerPickResponse, bool, error) {
+		if _, ok := req.Options.Metadata["pool_enabled_auths"].(map[string]any); !ok || len(req.Candidates) != 0 {
+			t.Fatal("missing snapshot or unexpected candidates")
+		}
+		return pluginapi.SchedulerPickResponse{}, true, &Error{Code: "session_restart_required", HTTPStatus: 400}
+	}}
+	m.SetPluginScheduler(&exclusiveTransientTestScheduler{fakePluginScheduler: scheduler})
+	opts := cliproxyexecutor.Options{Metadata: map[string]any{"pool_portable": false}}
+	_, _, err := m.pickNextLegacy(ctx, "codex", "gpt-5.6-terra", opts, nil)
+	if !requiresSessionRestart(err) {
+		t.Fatalf("single: %v", err)
+	}
+	_, _, _, err = m.pickNextMixedLegacy(ctx, []string{"codex"}, "gpt-5.6-terra", opts, nil)
+	if !requiresSessionRestart(err) {
+		t.Fatalf("mixed: %v", err)
+	}
+}
+
+func TestPoolEnabledSnapshot(t *testing.T) {
+	m := NewManager(nil, nil, nil)
+	m.auths = map[string]*Auth{"a": {ID: "a", Provider: "codex", Disabled: true}, "b": {ID: "b", Provider: "codex", Unavailable: true}, "c": {ID: "c", Provider: "codex", Status: StatusDisabled}}
+	opts := cliproxyexecutor.Options{Metadata: map[string]any{"pool_portable": false, "pool_enabled_auths": map[string]any{"a": true}}}
+	m.markFrozenPoolCandidates(context.Background(), opts, nil, "model", time.Now())
+	ids, _ := opts.Metadata["pool_enabled_auths"].(map[string]any)
+	if len(ids) != 1 || ids["b"] != true {
+		t.Fatalf("incorrect enabled snapshot: %v", ids)
+	}
+}
+
 func TestPortablePoolRequest(t *testing.T) {
 	m := NewManager(nil, nil, nil)
 	cfg := &config.Config{}
