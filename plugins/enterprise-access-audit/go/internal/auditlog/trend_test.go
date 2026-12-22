@@ -1,6 +1,7 @@
 package auditlog
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -46,5 +47,57 @@ func TestMinuteSeriesAndIndependentToday(t *testing.T) {
 		if len(s.Counts[0]) != 1440 || s.Counts[0][0] != 4 || s.Counts[0][1] != 1 || s.Timed[0][0] != 3 || s.DurationMS[0][0] != 1800 || s.Timed[0][1] != 0 {
 			t.Fatal("incorrect minute counts or latency")
 		}
+	}
+}
+
+func TestConcurrencySamplesHalfOpenIntervals(t *testing.T) {
+	start := time.Date(2026, 12, 20, 16, 0, 0, 0, time.UTC)
+	tr := newTrend(&TrendWindow{From: start, To: start.Add(3*time.Minute + time.Second), Bindings: map[string]string{"b": "B"}})
+	add := func(at time.Time, ms int64, match bool, key string) {
+		tr.observe(&Record{KeyHash: key, CreatedAt: at, Stages: map[string]int64{"total_ms": ms}}, match)
+	}
+	add(start.Add(-20*time.Second), 80000, true, "a")
+	add(start.Add(50*time.Second), 80000, true, "b")
+	add(start.Add(time.Minute), 60000, true, "a")
+	add(start.Add(time.Minute+time.Nanosecond), 1000, true, "a")
+	add(start, 200000, false, "a")
+	add(start.Add(-24*time.Hour), 1000, true, "b")
+	add(start.Add(-7*24*time.Hour-time.Second), 2000, true, "b")
+	add(start, 0, true, "a")
+	for i, want := range []int{1, 2, 1, 0} {
+		if tr.All.Concurrent[0][i] != want {
+			t.Fatalf("point %d: %v", i, tr.All.Concurrent)
+		}
+	}
+	if tr.Pools["B"].Concurrent[0][1] != 1 || tr.All.Concurrent[1][0] != 1 || tr.All.Concurrent[2][0] != 1 || !tr.Pools["B"].EstimatedConcurrent {
+		t.Fatal("pool or comparison mismatch")
+	}
+}
+
+func TestPendingAndFinalizedConcurrency(t *testing.T) {
+	ctx := context.Background()
+	l, err := Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	start := time.Now().UTC().Add(-2 * time.Minute).Truncate(time.Minute)
+	r := Record{RequestID: "test", KeyHash: "abcdef12", CreatedAt: start.Add(-time.Second), Model: "test", Outcome: "pending"}
+	if err := l.UpsertDraft(ctx, r, 100); err != nil {
+		t.Fatal(err)
+	}
+	filter := Filter{Trend: &TrendWindow{From: start, To: start.Add(time.Minute)}}
+	page, err := l.List(ctx, filter, 1, 10)
+	if err != nil || page.Total != 0 || page.Trend.All.Concurrent[0][0] != 1 || page.Trend.All.Timed[0] != nil {
+		t.Fatal("pending", err)
+	}
+	r.Outcome = "succeeded"
+	r.Stages = map[string]int64{"total_ms": 2000}
+	if err := l.Finalize(ctx, r, false, 100); err != nil {
+		t.Fatal(err)
+	}
+	page, err = l.List(ctx, filter, 1, 10)
+	if err != nil || page.Total != 1 || page.Trend.All.Concurrent[0][0] != 1 {
+		t.Fatal("finalized", err)
 	}
 }

@@ -338,6 +338,15 @@ func (l *Log) List(ctx context.Context, filter Filter, page, pageSize int) (Page
 	if err != nil {
 		return Page{}, err
 	}
+	if trend != nil {
+		// Pending drafts share the same lock as finalization. They contribute
+		// only to point-in-time load and never to totals or latency samples.
+		for _, r := range l.pending {
+			if matches(r, filter) {
+				trend.observeOutstanding(&r, trend.sampledAt)
+			}
+		}
+	}
 	recent := recentOutcomes(all, time.Now())
 	total := len(all)
 	if offset >= total {

@@ -402,7 +402,7 @@
         const form=v.draft||v;
         const options=[null,...ids].map(id=>'<option value="'+(id===null?'':escapeHTML('p:'+id))+'" '+(id===v.pool?'selected':'')+'>'+escapeHTML(trendPoolName(t||{names:{}},id))+'</option>').join('');
         return `<section class="panel trend" data-trend>
-          <div class="panel-head"><h2>访问量趋势</h2><button class="small" data-trend-fold aria-expanded="${v.expanded}">${v.expanded?'收起':'展开'}</button></div>
+          <div class="panel-head"><h2>并发与响应耗时趋势</h2><button class="small" data-trend-fold aria-expanded="${v.expanded}">${v.expanded?'收起':'展开'}</button></div>
           ${v.expanded?`<form class="trend-controls">
             <label>主池<select data-trend-pool>${options}</select></label>
             <label>日期<input type="date" name="date" max="${trendDate(Date.now())}" value="${form.date||trendDate(Date.now())}" required></label>
@@ -411,6 +411,8 @@
             <button class="primary">查询趋势</button><button type="button" data-trend-today>今天</button>
           </form><div class="trend-data">${t?trendChart(t):'<p class="muted">暂无匹配的审计数据</p>'}</div>`:''}</section>`;
       };
+      const trendConcurrency = (t,row) => t.all.concurrent.map((total,i)=>total && (row.concurrent?.[i] || total.map(()=>0)));
+      const trendPeak = points => points?.length ? Math.max(...points) : null;
       const trendLatency = (t,row) => trendCounts(t,row).map((a,i)=>a && a.map((_,j)=>{
         const n=row.timed?.[i]?.[j];
         return n ? row.duration_ms[i][j]/n : null;
@@ -451,28 +453,29 @@
         const days=[0,1,7].map(d=>trendDate((t.from-d*86400)*1000));
         const names=trendLabels.map((name,i)=>!i && days[0]===trendDate(Date.now())?'今天':i===1 && days[0]===trendDate(Date.now())?'昨天':name);
         const values=counts.map(trendSum);
-        const latency=trendLatency(t,row);
+        const concurrent=trendConcurrency(t,row),latency=trendLatency(t,row);
         const timed=trendSum(row.timed?.[0]);
         const average=timed?trendNumber(Math.round(trendSum(row.duration_ms[0])/timed))+' ms':'—';
         const endText=trendDate(t.to*1000)!==days[0]?'24:00':trendClock(t.to);
         const legend=names.map((name,i)=>`<button data-trend-line="${i}" aria-pressed="${v.visible[i]}" style="--line-color:${trendColors[i]}">
-          <i></i>${name} · ${days[i].slice(5)} <b>${trendNumber(values[i])}</b></button>`).join('');
+          <i></i>${name} · ${days[i].slice(5)} <b>${values[i]==null?'无记录':trendNumber(values[i])+' 次请求'}</b></button>`).join('');
         const total=trendSum(t.all.counts[0]);
         const ids=[...new Set([...Object.keys(t.names),...Object.keys(t.pools),''])];
         const ranking=ids.map(id=>{
           const r=trendSeries(t,id), [a,previous,week]=trendCounts(t,r),sum=trendSum(a);
-          return {id,sum,previous:trendSum(previous),week:trendSum(week),active:r.active,peak:a?Math.max(...a):null};
+          return {id,sum,previous:trendSum(previous),week:trendSum(week),active:r.active,peak:trendPeak(trendConcurrency(t,r)[0])};
         }).sort((a,b)=>(b.sum||0)-(a.sum||0));
-        const estimate=t.all.estimated.some(Boolean);
+        const estimate=t.all.estimated.some(Boolean) || Object.values(t.pools).some(r=>r.estimated_concurrent);
         const range=`${trendClock(t.from)}–${endText}`;
         return `<div class="trend-key">${legend}</div>
-          <div class="trend-note">${range} · 北京时间 · 每 ${t.step/60} 分钟请求数 · 活跃 Key ${counts[0]?row.active:'—'} · 分钟峰值 ${trendNumber(counts[0]?Math.max(...counts[0]):null)} · 时段平均耗时 ${average}（${timed||0} 笔）</div>
-          ${trendPlot(t,counts,'requests','每分钟请求数（次/分钟）')}
+          <div class="trend-note">${range} · 北京时间 · 每 1 分钟采样 · 活跃 Key ${counts[0]?row.active:'—'} · 采样并发峰值 ${trendNumber(trendPeak(concurrent[0]))} · 时段平均耗时 ${average}（${timed||0} 笔）</div>
+          ${trendPlot(t,concurrent,'concurrency','并发请求数（执行中 + 排队中）')}
+          <div class="trend-note">每个整分钟取一个时点，按审计记录估算当时已发起、尚未结束的请求数。缺少耗时的历史记录不计入，分钟内的短时峰值可能未采到。顶部为实时调度数据。</div>
           ${trendPlot(t,latency,'latency','平均响应耗时（毫秒）')}
           <div class="trend-note">按请求开始时间归入每分钟，结束后计入。平均耗时含排队和流式输出，缺少耗时的记录不参与平均，空缺表示无有效样本。</div>
           <div class="trend-note">按请求发起时的用户主池统计，含成功、失败、拒绝和取消，跟随下方已应用的筛选。时间和主池仅影响趋势区。无记录表示当天无留存数据，部分清理过的日期可能不完整。${estimate?' <strong>部分旧记录按当前绑定估算。</strong>':''}</div>
           <details data-trend-rank ${v.rank?'open':''}><summary>各池访问量与活跃度 · ${days[0]} ${range}</summary>
-          <div class="table-wrap"><table class="table"><thead><tr><th>主池</th><th>请求量</th><th>占比</th><th>较前一天</th><th>较上周同日</th><th>活跃 Key</th><th>次 / 活跃 Key</th><th>峰值 / ${t.step/60} 分钟</th><th>估算请求</th></tr></thead>
+          <div class="table-wrap"><table class="table"><thead><tr><th>主池</th><th>请求量</th><th>占比</th><th>较前一天</th><th>较上周同日</th><th>活跃 Key</th><th>次 / 活跃 Key</th><th>采样并发峰值</th><th>估算请求</th></tr></thead>
           <tbody>${ranking.map(r=>`<tr><td><button class="small" data-trend-id="${escapeHTML(r.id)}">${escapeHTML(trendPoolName(t,r.id))}</button></td>
           <td>${trendNumber(r.sum)}</td><td>${total?(100*r.sum/total).toFixed(1)+'%':'—'}</td><td>${trendDelta(r.sum,r.previous)}</td><td>${trendDelta(r.sum,r.week)}</td><td>${r.active}</td><td>${r.active?(r.sum/r.active).toFixed(1):'—'}</td><td>${trendNumber(r.peak)}</td><td>${trendSeries(t,r.id).estimated[0]}</td></tr>`).join('')}</tbody></table></div>
           <div class="trend-note">缺少同期数据或基数为零时不计算变化率。每个池内按 Key 去重。同一用户可能持有多个 Key，不能直接换算成人数。点击池名查看同期曲线。</div></details>`;
@@ -518,7 +521,7 @@
           if(v.visible[i] && v.visible.filter(Boolean).length===1)return;
           v.visible[i]=!v.visible[i];redraw();
         });
-        const row=trendSeries(t,v.pool),counts=trendCounts(t,row),latency=trendLatency(t,row),n=Math.ceil((t.to-t.from)/60);
+        const row=trendSeries(t,v.pool),counts=trendCounts(t,row),concurrent=trendConcurrency(t,row),latency=trendLatency(t,row),n=Math.ceil((t.to-t.from)/60);
         const plots=Array.from(root.querySelectorAll('.trend-plot'));
         const show=j=>{
           j=Math.max(0,Math.min(n-1,j));
@@ -527,13 +530,13 @@
           plots.forEach(plot=>{
             const tip=plot.querySelector('.trend-tip'),cursor=plot.querySelector('.trend-cursor');
             const duration=plot.dataset.metric==='latency';
-            const lines=counts.map((a,i)=>{
+            const lines=(duration?counts:concurrent).map((a,i)=>{
               if(!v.visible[i])return '';
               const ms=latency[i]?.[j];
-              const value=!a?'无记录':!duration?trendNumber(a[j])+' 次':ms==null?'无样本':trendNumber(Math.round(ms))+' ms · '+row.timed[i][j]+' 笔';
+              const value=!a?'无记录':!duration?trendNumber(a[j])+' 并发':ms==null?'无样本':trendNumber(Math.round(ms))+' ms · '+row.timed[i][j]+' 笔';
               return trendLabels[i]+'  '+value;
             });
-            tip.textContent=[trendClock(start)+(partial?'（未满一分钟）':''),...lines.filter(Boolean)].join('\n');
+            tip.textContent=[trendClock(start)+(duration?(partial?'（未满一分钟）':''):':00'),...lines.filter(Boolean)].join('\n');
             plot.setAttribute('aria-valuenow',String(j));
             plot.setAttribute('aria-valuetext',tip.textContent);
             cursor.hidden=tip.hidden=false;
