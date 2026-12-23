@@ -131,9 +131,10 @@ func (m *Manager) Register(ctx context.Context, auth *Auth) (*Auth, error) {
 	if clearPersistedWrappedUpstreamRateLimitState(auth, now) {
 		cooldownStateChanged = true
 	}
-	if m.cooldownDisabledForAuth(auth) || auth.Disabled || auth.Status == StatusDisabled {
+	if m.cooldownDisabledForAuth(auth) || ((auth.Disabled || auth.Status == StatusDisabled) && !isCodexOAuthFile(auth)) {
 		cooldownStateChanged = clearCooldownStateForAuth(auth, now) || cooldownStateChanged
 	}
+	reconcileCodexAvailability(auth, now)
 	auth.EnsureIndex()
 	m.mu.Lock()
 	if m.authEpochs == nil {
@@ -551,7 +552,7 @@ func (m *Manager) updateInternalLocked(ctx context.Context, base, auth *Auth, mo
 	}
 	auth.UpdatedAt = now
 	cooldownStateChanged = normalizeModelStates(auth) || cooldownStateChanged
-	if m.cooldownDisabledForAuth(auth) || auth.Disabled || auth.Status == StatusDisabled {
+	if m.cooldownDisabledForAuth(auth) || ((auth.Disabled || auth.Status == StatusDisabled) && !isCodexOAuthFile(auth)) {
 		cooldownStateChanged = clearCooldownStateForAuth(auth, now) || cooldownStateChanged
 	}
 	if existing.Metadata != nil {
@@ -634,6 +635,16 @@ func (m *Manager) updateInternalLocked(ctx context.Context, base, auth *Auth, mo
 			}
 		}
 	}
+	// A same-credential file reload can race an administrative toggle.
+	// Retain the live restrictions, without restoring the old disabled flag.
+	if mode == updateModeReplace && !credChanged && isCodexOAuthFile(auth) &&
+		(existing.Disabled || existing.Status == StatusDisabled || auth.Disabled || auth.Status == StatusDisabled) &&
+		!m.cooldownDisabledForAuth(auth) && (existing.Unavailable || existing.Quota.Exceeded || len(existing.ModelStates) > 0) {
+		status, message := auth.Status, auth.StatusMessage
+		preserveCurrentAuthAvailability(auth, existing)
+		auth.Status, auth.StatusMessage = status, message
+	}
+	reconcileCodexAvailability(auth, now)
 	if existing.Generation >= auth.Generation {
 		auth.Generation = existing.Generation + 1
 	}

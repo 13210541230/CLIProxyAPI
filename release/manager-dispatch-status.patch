@@ -1,0 +1,135 @@
+--- a/src/components/quota/QuotaCard.tsx
++++ b/src/components/quota/QuotaCard.tsx
+@@ -28,8 +28,21 @@
+     return () => clearInterval(timer);
+   }, [until]);
+   const seconds = Math.max(0, Math.ceil((until - now) / 1000));
++  const state = (key: string, color: string) => (
++    <div style={{ color, fontWeight: 600 }}>{t('quota_management.' + key)}</div>
++  );
++  if (item.disabled || item.status === 'disabled') return state('dispatch_disabled', 'var(--text-secondary, #777)');
+   if (!Array.isArray(item.cooldowns)) return <div>{t('quota_management.freeze_unknown')}</div>;
+-  if (!entry) return <div>{t('quota_management.freeze_none')}</div>;
++  if (!entry) {
++    const danger = 'var(--danger-color, #c83a37)';
++    if (item.requires_sign_in || item.requiresSignIn) return state('dispatch_signin', danger);
++    if (item.cooldowns.some(value => value.scope === 'model')) {
++      return state('dispatch_models', 'var(--warning-color, #ae6500)');
++    }
++    if (item.unavailable || item.status === 'error') return state('dispatch_blocked', danger);
++    if (item.status !== 'active' || item.unavailable !== false) return <div>{t('quota_management.freeze_unknown')}</div>;
++    return state('dispatch_ready', 'var(--success-color, #27833c)');
++  }
+   if (!seconds) return <div>{t('quota_management.freeze_elapsed')}</div>;
+   return <div style={{ color: 'var(--warning-color, #ae6500)' }}>
+     {t('quota_management.freeze_active', {
+--- a/src/i18n/locales/zh-CN.json
++++ b/src/i18n/locales/zh-CN.json
+@@ -2338,6 +2338,11 @@
+   },
+   "quota_management": {
+     "freeze_unknown": "账号冻结状态未知",
++    "dispatch_disabled": "已停用",
++    "dispatch_signin": "不可调度 · 请重新登录",
++    "dispatch_models": "部分模型受限 · 请检查模型冷却状态",
++    "dispatch_blocked": "不可调度 · 请检查认证文件状态",
++    "dispatch_ready": "账号可调度",
+     "freeze_none": "账号未冻结",
+     "freeze_elapsed": "冻结时间已到，请刷新确认",
+     "freeze_active": "账号冻结中 · 剩余 {{seconds}} 秒 · 预计 {{time}} 解冻",
+--- a/src/i18n/locales/zh-TW.json
++++ b/src/i18n/locales/zh-TW.json
+@@ -2135,6 +2135,11 @@
+   },
+   "quota_management": {
+     "freeze_unknown": "帳號凍結狀態未知",
++    "dispatch_disabled": "已停用",
++    "dispatch_signin": "不可調度 · 請重新登入",
++    "dispatch_models": "模型受限 · 請檢查模型冷卻狀態",
++    "dispatch_blocked": "不可調度 · 請檢查認證檔案狀態",
++    "dispatch_ready": "帳號可調度",
+     "freeze_none": "帳號未凍結",
+     "freeze_elapsed": "凍結時間已到，請重新整理確認",
+     "freeze_active": "帳號凍結中 · 剩餘 {{seconds}} 秒 · 預計 {{time}} 解凍",
+--- a/src/i18n/locales/en.json
++++ b/src/i18n/locales/en.json
+@@ -2316,6 +2316,11 @@
+   },
+   "quota_management": {
+     "freeze_unknown": "Account freeze status unknown",
++    "dispatch_disabled": "Disabled",
++    "dispatch_signin": "Unavailable · Sign in again",
++    "dispatch_models": "Model restrictions · Check model cooldowns",
++    "dispatch_blocked": "Unavailable · Check credential status",
++    "dispatch_ready": "Available for scheduling",
+     "freeze_none": "Account not frozen",
+     "freeze_elapsed": "Freeze period elapsed · refresh to confirm",
+     "freeze_active": "Account frozen · {{seconds}}s remaining · until {{time}}",
+--- a/src/i18n/locales/ru.json
++++ b/src/i18n/locales/ru.json
+@@ -2106,6 +2106,11 @@
+   },
+   "quota_management": {
+     "freeze_unknown": "Состояние блокировки аккаунта неизвестно",
++    "dispatch_disabled": "Отключён",
++    "dispatch_signin": "Недоступен · Войдите снова",
++    "dispatch_models": "Проверьте ограничения моделей",
++    "dispatch_blocked": "Недоступен · Проверьте авторизацию",
++    "dispatch_ready": "Доступен для запросов",
+     "freeze_none": "Аккаунт не заблокирован",
+     "freeze_elapsed": "Срок блокировки истёк · обновите данные",
+     "freeze_active": "Аккаунт заблокирован · осталось {{seconds}} с · до {{time}}",
+--- a/src/components/quota/CodexModelTraceSection.tsx
++++ b/src/components/quota/CodexModelTraceSection.tsx
+@@ -224,6 +224,10 @@
+     </div>
+   );
+-
++
++  const disabledFiles = files.filter(file =>
++    String(file.provider ?? file.type).toLowerCase() === 'codex' && file.disabled &&
++    file.name.toLowerCase().includes((searchQuery ?? '').trim().toLowerCase())
++  );
+   return <>
+     <QuotaSection refreshFiles={refreshFiles} config={CODEX_CONFIG} files={files} loading={loading} disabled={disabled} searchQuery={searchQuery} sortMode={sortMode}
+       renderCardStatus={(file) => {
+@@ -254,6 +258,10 @@
+         </div>;
+       }}
+     />
++    {disabledFiles.length > 0 && <details style={{ color: 'var(--text-secondary, #777)', marginBlock: 12 }}>
++      <summary style={{ cursor: 'pointer' }}>Codex · {t('quota_management.dispatch_disabled')} ({disabledFiles.length})</summary>
++      {disabledFiles.map(file => <div key={file.name} style={{ overflowWrap: 'anywhere' }}>{file.name}</div>)}
++    </details>}
+     {(current?.error || data?.storage_error || actionMessage) && <div className={styles.notice} role="alert">
+       <span>{current?.unsupported ? t('modeltrace.upgrade') : current?.error ? t('modeltrace.state_failed', { message: current.error }) : data?.storage_error ? t('modeltrace.save_failed', { message: data.storage_error }) : actionMessage}</span>
+       <Button variant="secondary" size="sm" onClick={refresh} disabled={disabled || loading}>{t('modeltrace.retry')}</Button>
+--- a/src/components/quota/QuotaCard.modelTrace.test.tsx
++++ b/src/components/quota/QuotaCard.modelTrace.test.tsx
+@@ -44,3 +44,26 @@
+     await act(async () => renderer!.unmount());
+   });
+ });
++
++describe('Codex dispatch status', () => {
++  it.each([
++    [{ unavailable: true }, 'dispatch_blocked'],
++    [{ disabled: true }, 'dispatch_disabled'],
++    [{ requires_sign_in: true }, 'dispatch_signin'],
++    [{}, 'dispatch_ready'],
++    [{ cooldowns: [{ scope: 'model', remaining_seconds: 15, retry_at: '2030-01-01T00:00:00Z' }] }, 'dispatch_models'],
++    [{ cooldowns: [{ scope: 'credential', remaining_seconds: 15, retry_at: '2030-01-01T00:00:00Z' }] }, 'freeze_active'],
++  ] as [Record<string, unknown>, string][])('renders %s as %s', async (fields, expected) => {
++    let renderer: ReactTestRenderer;
++    await act(async () => {
++      renderer = create(createElement(QuotaCard, {
++        item: { name: 'test.json', type: 'codex', status: 'active', unavailable: false,
++          snapshotReceivedAt: Date.now(), cooldowns: [], ...fields },
++        resolvedTheme: 'light', i18nPrefix: 'codex_quota', cardClassName: '',
++        defaultType: 'codex', renderQuotaItems: () => null,
++      }));
++    });
++    expect(JSON.stringify(renderer!.toJSON())).toContain('quota_management.' + expected);
++    await act(async () => renderer!.unmount());
++  });
++});

@@ -840,6 +840,7 @@ jobs:
           git -C /tmp/cpa-manager apply "$GITHUB_WORKSPACE/release/manager-quota-freeze.patch"
           git -C /tmp/cpa-manager apply "$GITHUB_WORKSPACE/release/manager-pool-paused.patch"
           git -C /tmp/cpa-manager apply "$GITHUB_WORKSPACE/release/manager-modeltrace-catalog.patch"
+          git -C /tmp/cpa-manager apply "$GITHUB_WORKSPACE/release/manager-dispatch-status.patch"
           if ! grep -q 'no-start-cpa' /tmp/cpa-manager/usage-service/cmd/cpa-manager/main.go || \
              ! grep -q 'runAutomaticUpdate' /tmp/cpa-manager/usage-service/cmd/cpa-updater/auto_update.go; then
             echo "Pinned CPA-Manager source does not include the suite launcher/automatic updater contract; advance MANAGEMENT_CENTER_REF before releasing" >&2
