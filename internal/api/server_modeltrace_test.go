@@ -86,7 +86,15 @@ func TestModelTraceRoutesRequireManagementAuthentication(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer isolated-key")
 	w := httptest.NewRecorder()
 	s.engine.ServeHTTP(w, req)
-	if w.Code != 200 {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"paused":true`) {
+		t.Fatal(w.Code, w.Body)
+	}
+	req = httptest.NewRequest("POST", "/v0/management/auth-files/modeltrace", strings.NewReader(`{"auth_index":"synthetic","model":"gpt-5.5"}`))
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Header.Set("Authorization", "Bearer isolated-key")
+	w = httptest.NewRecorder()
+	s.engine.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "modeltrace_paused") {
 		t.Fatal(w.Code, w.Body)
 	}
 }

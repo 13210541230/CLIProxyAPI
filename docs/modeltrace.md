@@ -1,5 +1,7 @@
 # Native Codex ModelTrace
 
+**Active checks are paused.** The server initializes ModelTrace without an executor. Authenticated status reads return `paused: true`, historical evidence remains available, and start requests return HTTP 403 (`modeltrace_paused`). Re-enabling checks requires a reviewed server change and redeployment. The execution flow below describes active mode.
+
 ModelTrace is a management-authenticated, asynchronous attribution feature for individual Codex credentials. It does not require a plugin or Usage Service and never changes credential priority, availability, quotas or policy.
 
 ## Interpretation and cost

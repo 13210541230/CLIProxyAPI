@@ -177,6 +177,10 @@ func New(path string, execute ExecuteFunc) *Service {
 	}
 	return s
 }
+
+// Paused reports whether this instance was constructed without a challenge executor.
+func (s *Service) Paused() bool { return s.execute == nil }
+
 func (s *Service) StorageError() string { s.mu.Lock(); defer s.mu.Unlock(); return s.storageError }
 
 // Start commits the initial marker before launching any request. Two admitted

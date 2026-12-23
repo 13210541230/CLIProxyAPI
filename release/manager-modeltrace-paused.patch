@@ -1,0 +1,99 @@
+--- a/src/services/api/modelTrace.ts
++++ b/src/services/api/modelTrace.ts
+@@ -47,6 +47,7 @@
+   latest?: ModelTraceRecord;
+ }
+ export interface ModelTraceState {
++  paused?: boolean;
+   bank_revision: string;
+   models: ModelTraceModel[];
+   states: Record<string, ModelTraceCredentialState>;
+--- a/src/components/quota/CodexModelTraceSection.tsx
++++ b/src/components/quota/CodexModelTraceSection.tsx
+@@ -155,6 +155,7 @@
+   const covered = dialog?.models?.some((model) => model.id === dialog.model && model.covered);
+   const selectedBusy = pending.some((operation) => operation.scope === scope && operation.authIndex === (selected && modelTraceAuthIndex(selected.file)));
+   const start = async () => {
++    if (data?.paused) return;
+     if (loading || current?.error || !selected || !covered || !dialog?.model || selectedState?.running) return;
+     const authIndex = modelTraceAuthIndex(selected.file);
+     const operation = beginMutation(authIndex);
+@@ -250,8 +251,9 @@
+           </div>}
+           {state?.latest?.error && !state.running && <p className={styles.inlineError}>{state.latest.error}</p>}
+           <div className={styles.actions}>
+-            <Button variant="secondary" size="sm" onClick={() => open(file, 'start')}
+-              disabled={disabled || Boolean(file.disabled || file.unavailable || !authIndex || !data || current?.error || state?.running || busy)}>{t('modeltrace.button')}</Button>
++            {data?.paused ? <span className={styles.caption}>{t('quota_management.trace_paused')}</span> :
++              <Button variant="secondary" size="sm" onClick={() => open(file, 'start')}
++              disabled={disabled || Boolean(file.disabled || file.unavailable || !authIndex || !data || current?.error || state?.running || busy)}>{t('modeltrace.button')}</Button>}
+             {state?.running && <Button variant="secondary" size="sm" disabled={disabled || busy || state.running.phase === 'cancelling'} onClick={() => void cancel(file)}>{t('modeltrace.cancel')}</Button>}
+             {state?.latest && <Button variant="secondary" size="sm" disabled={disabled} onClick={() => open(file, 'details')}>{t('modeltrace.details')}</Button>}
+           </div>
+@@ -269,7 +271,7 @@
+     <Modal open={Boolean(selected)} title={<span className={styles.dialogTitle} title={selected?.file.name}>{t('modeltrace.title', { name: selected?.file.name })}</span>}
+       onClose={() => setSelection(null)} width={700} footer={<>
+         <Button variant="secondary" onClick={() => setSelection(null)}>{t('common.close')}</Button>
+-        {selected?.mode === 'start' && <Button onClick={() => void start()}
++        {!data?.paused && selected?.mode === 'start' && <Button onClick={() => void start()}
+           disabled={disabled || loading || Boolean(current?.error) || selectedBusy || dialog?.loading || !covered || !dialog?.model || Boolean(selectedState?.running)}>{t('modeltrace.start')}</Button>}
+       </>}>
+       <div className={styles.dialogBody}>
+--- a/src/components/quota/CodexModelTraceSection.test.tsx
++++ b/src/components/quota/CodexModelTraceSection.test.tsx
+@@ -56,6 +56,14 @@
+ });
+-
++
+ describe('quota-only Codex ModelTrace', () => {
++  it('keeps the history action and removes start while paused', async () => {
++    mocks.state.mockResolvedValue({ ...state, paused: true, states: { a: { latest: { model: 'gpt-5.5', status: 'failed' } } } });
++    await mount();
++    expect(namedButton('modeltrace.button')).toBeUndefined();
++    expect(namedButton('modeltrace.details')).toBeDefined();
++    expect(mocks.start).not.toHaveBeenCalled();
++    expect(mocks.models).not.toHaveBeenCalled();
++  });
+   it('loads one batched state and keeps disabled credential start controls disabled', async () => {
+     const root = await mount();
+     expect(mocks.state).toHaveBeenCalledTimes(1);
+--- a/src/i18n/locales/zh-CN.json
++++ b/src/i18n/locales/zh-CN.json
+@@ -2342,6 +2342,7 @@
+     "dispatch_signin": "不可调度 · 请重新登录",
+     "dispatch_models": "部分模型受限 · 请检查模型冷却状态",
+     "dispatch_blocked": "不可调度 · 请检查认证文件状态",
++    "trace_paused": "主动检测已暂停，仅可查看历史记录",
+     "dispatch_ready": "账号可调度",
+     "freeze_none": "账号未冻结",
+     "freeze_elapsed": "冻结时间已到，请刷新确认",
+--- a/src/i18n/locales/zh-TW.json
++++ b/src/i18n/locales/zh-TW.json
+@@ -2139,6 +2139,7 @@
+     "dispatch_signin": "不可調度 · 請重新登入",
+     "dispatch_models": "模型受限 · 請檢查模型冷卻狀態",
+     "dispatch_blocked": "不可調度 · 請檢查認證檔案狀態",
++    "trace_paused": "主動檢測已暫停，僅可查看歷史紀錄",
+     "dispatch_ready": "帳號可調度",
+     "freeze_none": "帳號未凍結",
+     "freeze_elapsed": "凍結時間已到，請重新整理確認",
+--- a/src/i18n/locales/en.json
++++ b/src/i18n/locales/en.json
+@@ -2320,6 +2320,7 @@
+     "dispatch_signin": "Unavailable · Sign in again",
+     "dispatch_models": "Model restrictions · Check model cooldowns",
+     "dispatch_blocked": "Unavailable · Check credential status",
++    "trace_paused": "Active checks paused. History only.",
+     "dispatch_ready": "Available for scheduling",
+     "freeze_none": "Account not frozen",
+     "freeze_elapsed": "Freeze period elapsed · refresh to confirm",
+--- a/src/i18n/locales/ru.json
++++ b/src/i18n/locales/ru.json
+@@ -2110,6 +2110,7 @@
+     "dispatch_signin": "Недоступен · Войдите снова",
+     "dispatch_models": "Проверьте ограничения моделей",
+     "dispatch_blocked": "Недоступен · Проверьте авторизацию",
++    "trace_paused": "Проверки приостановлены. Доступна только история.",
+     "dispatch_ready": "Доступен для запросов",
+     "freeze_none": "Аккаунт не заблокирован",
+     "freeze_elapsed": "Срок блокировки истёк · обновите данные",

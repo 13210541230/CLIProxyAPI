@@ -144,7 +144,7 @@ func (h *Handler) GetModelTrace(c *gin.Context) {
 			}
 		}
 	}
-	response := gin.H{"bank_revision": modeltrace.BankRevision(), "models": modeltrace.Models(), "states": states}
+	response := gin.H{"bank_revision": modeltrace.BankRevision(), "models": modeltrace.Models(), "states": states, "paused": h.modelTrace.Paused()}
 	if err := h.modelTrace.StorageError(); err != "" {
 		response["storage_error"] = err
 	}
@@ -152,6 +152,10 @@ func (h *Handler) GetModelTrace(c *gin.Context) {
 }
 func (h *Handler) StartModelTrace(c *gin.Context) {
 	if !h.modelTraceReady(c) {
+		return
+	}
+	if h.modelTrace.Paused() {
+		c.JSON(http.StatusForbidden, gin.H{"error": "ModelTrace active checks are paused", "code": "modeltrace_paused"})
 		return
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
