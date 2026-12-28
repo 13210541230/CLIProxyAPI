@@ -17,10 +17,10 @@ const (
 	// binding expires and re-selection becomes allowed. Explicit pool or
 	// account reassignment can also release a stale binding on the next pick.
 	defaultSessionIdleTTL = 2 * time.Hour
-	// recentRecoverySerialDuration protects an account immediately after it
+	// defaultRecoveryMinutes protects an account immediately after it
 	// returns from a degraded or frozen scheduler state. A short serial window
 	// lets the account prove stability before configured parallelism resumes.
-	recentRecoverySerialDuration = 10 * time.Minute
+	defaultRecoveryMinutes = 1
 )
 
 // sessionBinding tracks the selected account, its pool assignment, and the
@@ -300,7 +300,7 @@ func (e *Engine) minutesLocked(id string) int {
 	if v := e.recovery[""]; v > 0 {
 		return v
 	}
-	return int(recentRecoverySerialDuration / time.Minute)
+	return defaultRecoveryMinutes
 }
 func (e *Engine) recordThawLocked(id string, t time.Time) {
 	e.thawedAt[id] = t

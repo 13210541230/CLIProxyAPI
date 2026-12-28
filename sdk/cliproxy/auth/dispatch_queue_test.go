@@ -114,7 +114,13 @@ func TestSerialAfterFreezeAndParallelRecovery(t *testing.T) {
 			t.Fatal("queue stalled")
 		}
 		(<-acquired)()
-		time.Sleep(10 * time.Minute)
+		time.Sleep(59 * time.Second)
+		slot := m.reserveSlots("red", 5)
+		if slot == nil || m.reserveSlots("red", 5) != nil {
+			t.Fatal("serial recovery ended early")
+		}
+		slot()
+		time.Sleep(time.Second)
 		r := m.reserveSlots("red", 5)
 		s := m.reserveSlots("red", 5)
 		if r == nil || s == nil {

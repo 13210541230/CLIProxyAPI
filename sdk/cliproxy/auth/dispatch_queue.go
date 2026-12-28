@@ -269,7 +269,7 @@ func (m *Manager) protectRecovery(id string, until time.Time) {
 	}
 	if until.After(q.loads[id].thawedAt) {
 		q.loads[id].thawedAt = until
-		q.loads[id].serialUntil = until.Add(10 * time.Minute)
+		q.loads[id].serialUntil = until.Add(time.Minute)
 	}
 }
 

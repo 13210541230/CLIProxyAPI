@@ -41,7 +41,7 @@ func (p Policy) affinity() AffinityPolicy {
 	if p.Affinity != nil {
 		return *p.Affinity
 	}
-	return AffinityPolicy{Mode: "smart", BusySeconds: 3, SwitchDisabled: true, SwitchQuota: true, SwitchFrozen: true, RecoveryMinutes: 10}
+	return AffinityPolicy{Mode: "smart", BusySeconds: 3, SwitchDisabled: true, SwitchQuota: true, SwitchFrozen: true, RecoveryMinutes: defaultRecoveryMinutes}
 }
 
 // Pool is one department account pool.

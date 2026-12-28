@@ -203,6 +203,23 @@ func TestRecoveryFromHostWithNoErrorCandidate(t *testing.T) {
 	svc.Complete("one")
 }
 
+func TestDefaultRecoveryExpiresOneMinuteAfterThaw(t *testing.T) {
+	s := newLayeredService(t, true, nil)
+	s.engine.Configure(map[string]Limit{"a": {Max: 4}})
+	thaw := time.Now()
+	now := thaw.Add(59 * time.Second)
+	s.engine.SetClock(func() time.Time { return now }, nil)
+	meta := map[string]any{metadataKeyHash: "abcd1234", "pool_thawed_at": map[string]any{"a": thaw.Format(time.RFC3339Nano)}}
+	req := schedulerPickRequest{Provider: "codex", Candidates: []schedulerAuthCandidate{oauthCandidate("a", 0)}, Options: schedulerOptions{Metadata: meta}}
+	if r := s.Pick(req); r.ExecutionLimit != 1 || r.RecoveryMinutes != 1 {
+		t.Fatalf("before expiry: %+v", r)
+	}
+	now = thaw.Add(time.Minute)
+	if r := s.Pick(req); r.ExecutionLimit != 4 || s.engine.Snapshot("a").SerialRecovery {
+		t.Fatalf("at expiry: %+v", r)
+	}
+}
+
 func TestPoolOverridesAndSharedRecovery(t *testing.T) {
 	s := newLayeredService(t, true, nil)
 	raw := []byte(`{"policy":{"version":1,"provider":"codex","affinity":{"mode":"strict","recoveryMinutes":20},"pools":[{"id":"main","name":"Main","enabled":true,"affinity":{"mode":"off","recoveryMinutes":2}},{"id":"aux","name":"Aux","enabled":true}],"members":[{"poolId":"main","authId":"a","enabled":true},{"poolId":"main","authId":"b","enabled":true},{"poolId":"aux","authId":"a","enabled":true}],"bindings":[{"apiKeyHash":"abcd1234","poolId":"main"}]}}`)
@@ -234,11 +251,11 @@ func TestPoolOverridesAndSharedRecovery(t *testing.T) {
 	if !s.engine.Snapshot("a").SerialRecovery || s.engine.Snapshot("b").SerialRecovery {
 		t.Fatal("wrong shared duration")
 	}
-	s.engine.configureRecovery(Policy{Affinity: &AffinityPolicy{RecoveryMinutes: 1}})
+	s.engine.configureRecovery(Policy{})
 	if s.engine.Snapshot("a").SerialRecovery {
 		t.Fatal("failed to shorten")
 	}
-	s.engine.configureRecovery(Policy{})
+	s.engine.configureRecovery(Policy{Affinity: &AffinityPolicy{RecoveryMinutes: 10}})
 	if !s.engine.Snapshot("b").SerialRecovery {
 		t.Fatal("failed to extend")
 	}

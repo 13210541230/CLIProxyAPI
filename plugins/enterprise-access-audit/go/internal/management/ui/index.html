@@ -807,7 +807,7 @@
         const thaw=Date.parse(file.dispatch_load?.thawed_at);
         let until=snapshot.serialUntil || file.dispatch_load?.serial_until;
         if (Number.isFinite(thaw)) {
-          const fallback=state.ap.policy?.affinity?.recoveryMinutes || 10;
+          const fallback=state.ap.policy?.affinity?.recoveryMinutes || affinityDefaults.recoveryMinutes;
           const durations=apPools().filter(p=>p.enabled && apMembers(p.id).includes(id)).map(p=>p.affinity?.recoveryMinutes || fallback);
           until=new Date(thaw+(durations.length?Math.max(...durations):fallback)*60000).toISOString();
         }
@@ -1470,7 +1470,7 @@
         }).join('');
       };
       const renderPoolCards = () => { const stats = apOverviewStats(); const status = state.ap.status || {}; const activation = apSchedulerState(); const syncBadge = activation.effective ? '调度已接管 · 策略 v' + escapeHTML(status.version || '-') : status.ready ? '策略已保存，但调度未接管' : '等待策略'; return '<div class="card"><div class="label">账号池</div><div class="value">' + escapeHTML(stats.pools) + '</div></div>' + memberSummaryCard() + '<div class="card"><div class="label">已绑定用户</div><div class="value">' + escapeHTML(stats.bindings) + '</div><button class="member-link" data-free-users ' + (!apSelectedPool() || state.metadataError || !state.ap.paused ? 'disabled' : '') + '>未绑定用户 · ' + (state.metadataError ? '加载失败' : !state.ap.paused ? '停用状态未知' : apUserEntries().filter(u => u.group === 'free').length + ' 个 Key →') + '</button></div><div class="card"><div class="label">运行中 / 排队中</div><div class="value"><b data-ap-total-live="active">' + escapeHTML(stats.active) + '</b> / <b data-ap-total-live="waiting">' + escapeHTML(stats.waiting) + '</b></div><span class="muted ap-card-note">' + syncBadge + '</span></div>'; };
-      const affinityDefaults = {mode:'smart', busySeconds:3, switchDisabled:true, switchQuota:true, switchFrozen:true, recoveryMinutes:10};
+      const affinityDefaults = {mode:'smart', busySeconds:3, switchDisabled:true, switchQuota:true, switchFrozen:true, recoveryMinutes:1};
       const affinityModes = [
         ['off','关闭粘滞','每次按当前负载选号'],
         ['smart','智能粘滞','优先原账号，按条件切换'],
